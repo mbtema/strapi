@@ -28,7 +28,7 @@
   const stopped = () => window.attributeLocaleSyncerStop;
   const system = new Set(['id','documentId','locale','createdAt','updatedAt','createdBy','updatedBy','publishedAt','publishedBy','localizations','status','__pivot']);
   const booleanOrNull = v => v === null || typeof v === 'boolean';
-  const allowed = (f,a,b) => f === 'label_new' && booleanOrNull(a) && booleanOrNull(b);
+  const allowed = (f,a,b) => f === 'price' || (f === 'label_new' && booleanOrNull(a) && booleanOrNull(b));
   const canonical = v => Array.isArray(v) ? v.map(canonical) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v;
   const equal = (a,b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
   const saveFile = (name, content, type) => {
@@ -326,7 +326,7 @@
     assert(a && b, `Нет данных ${where}`);
     for (const f of new Set([...Object.keys(a),...Object.keys(b)])) {
       if (equal(a[f],b[f]) && Object.hasOwn(a,f) === Object.hasOwn(b,f)) continue;
-      if (!strict && allowed(f,a[f],b[f])) { changes.push({where,field:f,before:a[f],after:b[f]}); continue; }
+      if ((!strict || f === 'price') && Object.hasOwn(a,f) && Object.hasOwn(b,f) && allowed(f,a[f],b[f])) { changes.push({where,field:f,before:a[f],after:b[f]}); continue; }
       throw new Error(`Integrity ${where}/${f}: ${JSON.stringify(a[f])?.slice(0,160)} → ${JSON.stringify(b[f])?.slice(0,160)}`);
     }
   }
@@ -590,7 +590,7 @@
     }else report.plan=config.plan;
     report.totalCandidates=config.plan.length;
     report.stage='ready';await checkpoint();
-    phase='Config готов';render('Только KK; изменения label_new допустимы; новые KK без relations. Связанные записи не публикуются.');
+    phase='Config готов';render('Только KK; изменения label_new и price допустимы; новые KK без relations. Связанные записи не публикуются.');
     if(stopped()){report.stage='stopped';return;}
     if(!report.plan.length){report.stage='success';report.finalAudit=report.audit;report.finalRows=report.auditRows;return;}
     const accepted=await new Promise(resolve=>{
