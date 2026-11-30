@@ -857,7 +857,7 @@
     };
     const header = add(dialog, 'div', '', 'tm-cr-header');
     const heading = add(header, 'div');
-    add(heading, 'h2', 'Category Relations').id = 'tm-cr-heading';
+    add(heading, 'h2', 'syncer/categoryRelations.js').id = 'tm-cr-heading';
     add(heading, 'p', 'Синхронизация связей RU → KK', 'tm-ds-meta');
     const cross = button(header, '×', 'tm-cr-close');
     cross.setAttribute('aria-label', 'Закрыть');
