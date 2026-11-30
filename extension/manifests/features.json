@@ -10,7 +10,7 @@
     {
       "id": "tools-launcher",
       "path": "features/tools-launcher.js",
-      "version": "1.16.3",
+      "version": "1.16.4",
       "enabled": true
     }
   ]
