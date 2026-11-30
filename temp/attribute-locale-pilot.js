@@ -90,7 +90,12 @@
     const dp = type => schemas[type]?.options?.draftAndPublish === true;
     const fields = type => Object.entries(schemas[type].attributes).filter(([name]) => !system.has(name));
     const relations = type => fields(type).filter(([,def]) => def.type === 'relation');
-    const sort = rows => [...rows].sort((a,b) => a.documentId.localeCompare(b.documentId));
+    const relationKey = row => JSON.stringify([row.documentId,row.locale ?? null]);
+    const sort = rows => [...rows].sort((a,b) => a.documentId.localeCompare(b.documentId) || (a.locale ?? '').localeCompare(b.locale ?? '') || a.id-b.id);
+    function validRelationLocale(type,target,locale,actual) {
+      if (!localized(target)) return actual == null;
+      return localized(type) ? actual === locale : ['ru','kk'].includes(actual);
+    }
     async function detail(type,id,locale,status) {
       const {data} = await request(`${BASE}/${type}/${id}?locale=${locale}&status=${status}`);
       assert(data && typeof data === 'object' && !Array.isArray(data),`Нет data ${type}/${id}`);
@@ -111,11 +116,11 @@
         assert(Array.isArray(data.results) && p?.page === page && p.total === count && Number.isInteger(p.pageCount) && p.pageCount >= 1 && (page === 1 || p.pageCount === pages),`Пагинация ${type}/${id}/${field}`);
         pages = p.pageCount;
         for (const row of data.results) {
-          assert(row.documentId && Number.isInteger(row.id) && (localized(target) ? row.locale === locale : row.locale == null),`Некорректная relation ${field}`);
+          assert(typeof row.documentId === 'string' && row.documentId && Number.isInteger(row.id) && row.id > 0 && validRelationLocale(type,target,locale,row.locale),`Некорректная relation ${type}/${id}/${field}/${locale}/${status}: ${JSON.stringify({id:row.id,documentId:row.documentId,locale:row.locale})}`);
           rows.push({id:row.id,documentId:row.documentId,locale:row.locale ?? null});
         }
       }
-      assert(rows.length === count && new Set(rows.map(r => r.documentId)).size === count,`Неполная relation ${field}`);
+      assert(rows.length === count && new Set(rows.map(relationKey)).size === count && new Set(rows.map(r => r.id)).size === count,`Неполная или дублированная relation ${type}/${id}/${field}/${locale}/${status}`);
       return sort(rows);
     }
     async function snapshot(type,id,locale,status) {
