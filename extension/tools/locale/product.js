@@ -21,11 +21,12 @@
   window.productLocaleSyncerStop = false;
   const report = window.productLocaleSyncerReport = {
     startedAt: new Date().toISOString(), stage: 'preflight', requests: 0,
-    runId, plan: [], results: [], dependencyRows: [], allowedChangeRows: [], retries: 0, counters: {GET:0,PUT:0,POST:0}, audit: null, finalAudit: null
+    runId, plan: [], results: [], dependencyRows: [], allowedChangeRows: [], recovery: null, benchmark: [], retries: 0, counters: {GET:0,PUT:0,POST:0}, audit: null, finalAudit: null
   };
   const stopped = () => window.productLocaleSyncerStop;
   const system = new Set(['id','documentId','locale','createdAt','updatedAt','createdBy','updatedBy','publishedAt','publishedBy','localizations','status']);
-  const allowed = (f,a,b) => (f === 'InStock' && a === null && b === false) || (f === 'bitrix_id' && Number.isInteger(a) && b === null);
+  const stock = v => v === null || typeof v === 'boolean';
+  const allowed = (f,a,b) => (f === 'InStock' && stock(a) && stock(b)) || (f === 'bitrix_id' && Number.isInteger(a) && b === null);
   const canonical = v => Array.isArray(v) ? v.map(canonical) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v;
   const equal = (a,b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
   const saveFile = (name, content, type) => {
@@ -34,8 +35,12 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   let db, ui, stopButton, startButton, exportButton, backupButton, scan={ru:0,kk:0,ruTotal:0,kkTotal:0}, phase='Config', syncStart=0;
-  let concurrency=4, active=0, healthy=0, cooldown=0, wake=null;
+  const adaptive={min:5,start:10,max:40,step:5,growAfterSuccesses:20,minThroughputGainRatio:.03,underperformingLevelsBeforeLock:2};
+  function tuningState(){return {current:adaptive.start,bestConcurrency:adaptive.start,bestThroughput:0,underperforming:0,locked:false,stageRequests:0,stageWallMs:0};}
+  const tuning={list:tuningState(),detail:tuningState()};
+  let lane='list',active=0,cooldown=0,wake=null;
   const queue=[];
+  const currentTuning=()=>tuning[lane];
   const statuses=new Set(['draft','published','modified']);
   function counts(){
     const c={created:0,published:0,success:0,blocked:0,skipped:0,errors:0,allowedChanges:0,unpublishedDependencies:0};
@@ -57,7 +62,8 @@
       'Success: '+c.success+' · Skipped: '+c.skipped+' · Blocked: '+c.blocked+' · Errors: '+c.errors,
       'Допустимые изменения: '+c.allowedChanges+' · Неопубликованные зависимости: '+c.unpublishedDependencies,
       'GET: '+report.counters.GET+' · PUT: '+report.counters.PUT+' · POST: '+report.counters.POST+' · Повторы: '+report.retries,
-      'GET concurrency: '+concurrency+(syncStart?' · Скорость: '+(done/Math.max(1,(Date.now()-syncStart)/60000)).toFixed(1)+'/мин':''),
+      'GET concurrency: '+currentTuning().current+' · Best: '+currentTuning().bestConcurrency+' @ '+(currentTuning().bestThroughput||0).toFixed(2)+' req/s'+(syncStart?' · Скорость: '+(done/Math.max(.001,(Date.now()-syncStart)/60000)).toFixed(1)+'/мин':''),
+      report.recovery?'Recovery: '+report.recovery.documentId+' · '+report.recovery.stage:'',
       report.error||''
     ].filter(Boolean).join('\n');
   }
@@ -91,8 +97,8 @@
   }
   async function persist(d){await dbWrite('records',{...d,runId});}
   async function checkpoint(){
-    const {auditRows,finalRows,...summary}=report;
-    await dbWrite('runs',summary);
+    const {auditRows,finalRows,benchmark,...summary}=report;
+    await dbWrite('runs',{...summary,tuning,benchmarkCount:benchmark.length});
   }
   function csv(name,columns,rows){
     const lines=[columns.join(';'),...rows.map(r=>columns.map(k=>'"'+String(r[k]??'').replace(/"/g,'""')+'"').join(';'))];
@@ -103,6 +109,7 @@
     csv(prefix+'-results.csv',['documentId','action','status','created','published','allowedChanges','unpublishedDependencies','reason'],report.results);
     csv(prefix+'-blocked.csv',['documentId','action','reason'],report.results.filter(r=>['blocked','pending','error'].includes(r.status)));
     csv(prefix+'-dependencies.csv',['productDocumentId','field','target','documentId','locale'],report.dependencyRows);
+    csv(prefix+'-benchmark.csv',['phase','lane','wave','concurrency','requests','success','failed','transientFailed','avgMs','wallMs','throughput','stageThroughput','bestConcurrency','bestThroughput','tuningAction','nextConcurrency'],report.benchmark);
     if(report.auditRows)csv(prefix+'-config.csv',['documentId','ruStatus','kkStatus','action'],report.auditRows);
     if(report.finalRows)csv(prefix+'-audit.csv',['documentId','ruStatus','kkStatus','action'],report.finalRows);
     const {auditRows,finalRows,...summary}=report;
@@ -132,17 +139,66 @@
       }
     }catch(e){console.warn('[Product Locale]',e);render(e.message);}
   }
+  function resetStage(state){state.stageRequests=0;state.stageWallMs=0;}
+  function evaluate(state){
+    if(state.locked||state.stageRequests<adaptive.growAfterSuccesses||state.stageWallMs<=0)return {action:'',stageThroughput:null};
+    const stageThroughput=state.stageRequests/(state.stageWallMs/1000);
+    let action='';
+    if(!state.bestThroughput||stageThroughput>=state.bestThroughput*(1+adaptive.minThroughputGainRatio)){
+      action=state.bestThroughput?'new-best':'baseline';
+      state.bestThroughput=stageThroughput;state.bestConcurrency=state.current;state.underperforming=0;
+    }else{
+      state.underperforming++;
+      action='probe-next';
+    }
+    if(state.underperforming>=adaptive.underperformingLevelsBeforeLock||state.current>=adaptive.max){
+      state.current=state.bestConcurrency;state.locked=true;action='lock-best';
+    }else state.current=Math.min(adaptive.max,state.current+adaptive.step);
+    resetStage(state);
+    return {action,stageThroughput};
+  }
+  function backoff(state,retryMs){
+    state.current=Math.max(adaptive.min,Math.floor(state.current/2));
+    state.bestConcurrency=state.current;state.bestThroughput=0;state.underperforming=0;state.locked=false;resetStage(state);
+    cooldown=Math.max(cooldown,Date.now()+Math.max(1000,retryMs));
+  }
+  function retryAfter(response){
+    const raw=response?.headers?.get('Retry-After');
+    const ms=raw?(Number.isFinite(Number(raw))?Number(raw)*1000:Date.parse(raw)-Date.now()):1000;
+    return Number.isFinite(ms)?ms:1000;
+  }
   function pump(){
-    if(wake!==null){clearTimeout(wake);wake=null;}
-    if(Date.now()<cooldown){
-      if(queue.length)wake=setTimeout(pump,Math.max(1,cooldown-Date.now()));
-      return;
-    }
-    while(active<concurrency&&queue.length){
-      active++;
-      const job=queue.shift();
-      Promise.resolve().then(job.fn).then(v=>{active--;job.resolve(v);pump();},e=>{active--;job.reject(e);pump();});
-    }
+    if(active||!queue.length||wake!==null)return;
+    wake=setTimeout(()=>{
+      wake=null;
+      if(active||!queue.length)return;
+      if(Date.now()<cooldown){pump();return;}
+      void wave();
+    },Math.max(0,cooldown-Date.now()));
+  }
+  async function wave(){
+    const state=currentTuning(),configured=state.current,batch=queue.splice(0,configured),started=performance.now(),waveLane=lane,wavePhase=phase;
+    active=batch.length;
+    const settled=await Promise.all(batch.map(async job=>{
+      const start=performance.now();
+      try{
+        const value=await job.fn(),response=value.response;
+        return {job,value,ok:response.ok&&value.json!==null,transient:response.status===429||response.status>=500,retryMs:retryAfter(response),duration:performance.now()-start};
+      }catch(error){
+        return {job,error,ok:false,transient:true,retryMs:1000,duration:performance.now()-start};
+      }
+    }));
+    const wallMs=Math.max(1,performance.now()-started),success=settled.filter(x=>x.ok).length,failed=batch.length-success,transient=settled.filter(x=>x.transient);
+    let evaluation={action:'',stageThroughput:null};
+    if(transient.length){backoff(state,Math.max(...transient.map(x=>x.retryMs)));evaluation.action='backoff-transient';}
+    else if(failed){resetStage(state);evaluation.action='hold-on-error';}
+    else if(!state.locked&&batch.length===configured){state.stageRequests+=success;state.stageWallMs+=wallMs;evaluation=evaluate(state);}
+    const entry={phase:wavePhase,lane:waveLane,wave:report.benchmark.length+1,concurrency:batch.length,requests:batch.length,success,failed,transientFailed:transient.length,avgMs:Math.round(settled.reduce((n,x)=>n+x.duration,0)/batch.length),wallMs:Math.round(wallMs),throughput:Number((batch.length/(wallMs/1000)).toFixed(2)),stageThroughput:evaluation.stageThroughput===null?null:Number(evaluation.stageThroughput.toFixed(2)),bestConcurrency:state.bestConcurrency,bestThroughput:state.bestThroughput?Number(state.bestThroughput.toFixed(2)):null,tuningAction:evaluation.action,nextConcurrency:state.current};
+    report.benchmark.push(entry);
+    if(evaluation.action)console.info('[Product Locale] Adaptive GET',entry);
+    active=0;
+    for(const x of settled){if(x.error)x.job.reject(x.error);else x.job.resolve(x.value);}
+    pump();
   }
   function scheduled(fn){return new Promise((resolve,reject)=>{queue.push({fn,resolve,reject});pump();});}
   async function parallel(items,fn){
@@ -150,12 +206,6 @@
     const error=settled.find(x=>x.status==='rejected');
     if(error)throw error.reason;
     return settled.map(x=>x.value);
-  }
-  function throttle(response){
-    concurrency=Math.max(1,Math.floor(concurrency/2));healthy=0;
-    const raw=response?.headers?.get('Retry-After');
-    const ms=raw?(Number.isFinite(Number(raw))?Number(raw)*1000:Date.parse(raw)-Date.now()):1000;
-    cooldown=Math.max(cooldown,Date.now()+Math.max(1000,Number.isFinite(ms)?ms:1000));
   }
   let schemas, fields, relFields;
   async function request(path,method='GET',body){
@@ -170,8 +220,7 @@
       report.requests++;report.counters[method]++;
       let response;
       try{response=await nativeFetch(path,{method,cache:'no-store',credentials:'same-origin',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});}
-      catch(e){if(method==='GET')throttle();throw e;}
-      if(method==='GET'&&(response.status===429||response.status>=500))throttle(response);
+      catch(e){throw e;}
       const raw=await response.text();
       let json;try{json=JSON.parse(raw);}catch{json=null;}
       return {response,raw,json};
@@ -184,7 +233,6 @@
       if(method==='GET'&&(response.status===429||response.status>=500)&&n<3){report.retries++;continue;}
       assert(response.ok,method+' HTTP '+response.status+': '+path+' '+raw.slice(0,400));
       assert(json!==null,method+' HTTP '+response.status+': не JSON '+path);
-      if(method==='GET'&&++healthy>=40){concurrency=Math.min(4,concurrency+1);healthy=0;pump();}
       return {json,http:response.status};
     }
   }
@@ -420,6 +468,38 @@
     }
     return d;
   }
+  async function recoverPending(){
+    const raw=localStorage.getItem(pendingKey);
+    if(!raw)return;
+    const pointer=JSON.parse(raw);
+    const record=await dbRead('records',[pointer.runId,pointer.documentId]);
+    assert(record&&record.runId===pointer.runId&&record.documentId===pointer.documentId&&record.action==='create_and_publish'&&pointer.action===record.action,'Не подтверждён pending');
+    assert(['create_pending','create_verified'].includes(pointer.stage)&&['pending','create_verified'].includes(record.stage)&&record.createHttp===200&&record.before?.r&&record.afterCreate?.r&&!record.beforePublish&&!record.publishPayload&&!record.publishHttp,'Автоматическое recovery возможно только после подтверждённого PUT без попытки Publish');
+    assert(record.stage==='create_verified'||/^Integrity ruDraft\/InStock:/.test(record.error||''),'Причина pending требует ручной проверки');
+    phase='Recovery';lane='detail';render(pointer.documentId);
+    const before=record.before,created=record.afterCreate,changes=[];
+    const verifyCreate=(r,t,where)=>{
+      assert(!before.r.kkDraft&&!before.r.kkPublished&&r.kkDraft&&r.kkDraft.data.status==='draft'&&!r.kkPublished,'Не подтверждена созданная KK Draft '+where);
+      protectRU(before.r,r,changes);
+      sameFields(before.r.ruDraft.fields,r.kkDraft.fields,where+'/newKKDraft',changes);
+      assert(relFields.every(f=>r.kkDraft.relations[f].length===0),'Неожиданные relations '+where);
+      sameTargets(before.t,t);validateLinks(r,t);
+      guardContent(r,r.kkDraft);
+    };
+    verifyCreate(created.r,created.t,'saved');
+    assert(equal(targetSpecs(created.r),before.specs),'Изменились specs после PUT');
+    const [live,liveTargets]=await parallel([()=>root(pointer.documentId),()=>targets(before.specs)],fn=>fn());
+    verifyCreate(live,liveTargets,'live');
+    for(const key of ['ruDraft','ruPublished','kkDraft','kkPublished'])sameRoot(created.r[key],live[key],'recovery/'+key,changes);
+    sameTargets(created.t,liveTargets);
+    assert(!stopped(),'Recovery остановлено; журнал сохранён');
+    const recovery={documentId:pointer.documentId,previousRunId:pointer.runId,stage:'verified_create',verifiedAt:new Date().toISOString(),allowedChanges:changes};
+    await dbWrite('records',{...record,stage:'recovered_create',recovery:{...recovery,live:{r:live,t:liveTargets}}});
+    localStorage.removeItem(pendingKey);
+    report.recovery=recovery;
+    console.info('[Product Locale] Pending verified; no PUT/POST',recovery);
+    phase='Config';lane='list';
+  }
   async function list(locale){
     const map=new Map();
     let total=null,pages=null,lastId=0;
@@ -440,9 +520,10 @@
       scan[locale]=map.size;render();
     }
     consume(await read(1),1);
-    for(let p=2;p<=pages;p+=4){
+    for(let p=2;p<=pages;){
       if(stopped())throw Object.assign(new Error('Остановлено'),{stopped:true});
-      const batch=Array.from({length:Math.min(4,pages-p+1)},(_,i)=>p+i);
+      const batch=Array.from({length:Math.min(currentTuning().current,pages-p+1)},(_,i)=>p+i);
+      p+=batch.length;
       const results=await parallel(batch,read);
       results.forEach((r,i)=>consume(r,batch[i]));
     }
@@ -450,6 +531,8 @@
     return map;
   }
   async function audit(){
+    assert(!active&&!queue.length,'Нельзя менять режим чтения при активных GET');
+    lane='list';
     scan={ru:0,kk:0,ruTotal:0,kkTotal:0};
     const [ru,kk]=await parallel(['ru','kk'],list);
     const rows=[],plan=[],summary={ru:ru.size,kk:kk.size,missing:0,draft:0,published:0,modified:0,orphans:0};
@@ -483,7 +566,7 @@
         localStorage.setItem(pendingKey,JSON.stringify({runId:record.runId,documentId:record.documentId,action:record.action,stage:record.stage}));
       }
     }
-    assert(!localStorage.getItem(journal)&&!localStorage.getItem(pendingKey),'Есть незавершённая запись. Скачайте снимок; не очищайте журнал.');
+    assert(!localStorage.getItem(journal),'Есть незавершённая запись пилота. Скачайте снимок; не очищайте журнал.');
     const {json}=await request('/content-manager/content-types');
     schemas=Object.fromEntries(json.data.map(s=>[s.uid,s]));
     const attrs=schemas[uid]?.attributes;
@@ -492,10 +575,12 @@
     relFields=business.filter(f=>attrs[f].type==='relation');
     fields=business.filter(f=>attrs[f].type!=='relation');
     assert(fields.every(f=>['string','text','richtext','integer','biginteger','float','decimal','boolean','enumeration','uid','date','datetime','time','json','media','component','dynamiczone'].includes(attrs[f].type)), 'Неизвестный тип поля Product');
+    await recoverPending();
+    if(stopped()){report.stage='stopped';return;}
     const config=await audit();
     report.audit=config.summary;report.auditRows=config.rows;report.plan=config.plan;
     report.stage='ready';await checkpoint();
-    phase='Config готов';render('Проверьте объём. Только KK; bitrix_id может обнулиться, InStock null → false. Связанные записи не публикуются.');
+    phase='Config готов';render('Проверьте объём. Только KK; bitrix_id может обнулиться, InStock может измениться. Связанные записи не публикуются.');
     if(stopped()){report.stage='stopped';return;}
     if(!report.plan.length){report.stage='success';report.finalAudit=report.audit;report.finalRows=report.auditRows;return;}
     const accepted=await new Promise(resolve=>{
@@ -506,7 +591,7 @@
     startButton.hidden=true;
     if(!accepted){report.stage='cancelled';return;}
     stopButton.onclick=()=>{window.productLocaleSyncerStop=true;stopButton.disabled=true;stopButton.textContent='Остановка после текущего товара…';};
-    report.stage='running';phase='Syncer';syncStart=Date.now();
+    report.stage='running';phase='Syncer';lane='detail';syncStart=Date.now();
     for(const [i,row] of report.plan.entries()){
       if(stopped()){report.stage='stopped';break;}
       render((i+1)+'/'+report.plan.length+' · '+row.documentId);
@@ -534,6 +619,7 @@
     report.stage=e.stopped?'stopped':'error';report.error=e.message;console.error('[Product Locale]',e);
   }finally{
     report.finishedAt=new Date().toISOString();
+    report.adaptive={...adaptive,states:tuning};
     if(db){try{await checkpoint();}catch(e){report.stage='error';report.error='Checkpoint: '+e.message;}}
     console.log('[Product Locale]',report.stage,counts(),report.finalAudit);
     if(ui?.dialog.open&&stopButton&&exportButton&&startButton&&backupButton){
