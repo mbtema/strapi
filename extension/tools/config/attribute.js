@@ -355,7 +355,7 @@
     report.status = 'completed';
   }
 
-  const ui = designSystem.createToolStatus('Attribute RU / KK Config');
+  const ui = designSystem.createToolStatus('config/attribute.js');
   const { phase: phaseLabel, detail: status } = ui;
   const stop = ui.button('Остановить');
   const save = ui.button('Скачать конфиг');
