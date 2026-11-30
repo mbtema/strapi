@@ -112,13 +112,16 @@
     let scheduled = false;
 
     function detectTheme() {
-        if (root.classList.contains('dark')) return 'dark';
-        if (!document.body) return 'light';
+        if (!document.body) return null;
         const color = getComputedStyle(document.body).color;
-        const channels = color.match(/\d+(?:\.\d+)?/g)?.slice(0, 3).map(Number);
-        if (!channels || channels.length !== 3) return 'light';
-        const [r, g, b] = channels;
-        return (r * .299 + g * .587 + b * .114) > 150 ? 'dark' : 'light';
+        const channels = color.match(/^rgba?\(([^)]+)\)$/i)?.[1].match(/\d+(?:\.\d+)?/g)?.slice(0, 3).map(Number);
+        if (channels?.length === 3) {
+            const [r, g, b] = channels;
+            return (r * .299 + g * .587 + b * .114) > 150 ? 'dark' : 'light';
+        }
+        if (root.classList.contains('dark')) return 'dark';
+        if (root.classList.contains('light')) return 'light';
+        return null;
     }
 
     function syncTheme() {
@@ -127,7 +130,7 @@
         requestAnimationFrame(() => {
             scheduled = false;
             const theme = detectTheme();
-            if (root.getAttribute('data-tm-ds-theme') !== theme) {
+            if (theme && root.getAttribute('data-tm-ds-theme') !== theme) {
                 root.setAttribute('data-tm-ds-theme', theme);
             }
         });
@@ -782,5 +785,12 @@
         attributes: true, attributeFilter: ['class', 'style']
     });
     document.addEventListener('DOMContentLoaded', syncTheme, { once: true });
+    window.addEventListener('pageshow', syncTheme);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) syncTheme();
+    });
+    window.setInterval(() => {
+        if (!document.hidden) syncTheme();
+    }, 1000);
     syncTheme();
 })();
