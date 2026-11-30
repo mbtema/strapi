@@ -353,12 +353,32 @@
     sameRoot(a.ruDraft,b.ruDraft,'ruDraft',changes);
     sameRoot(a.ruPublished,b.ruPublished,'ruPublished',changes);
   }
-  function sameTargets(a,b,newPublished=null,draft=null) {
+  function brandSliderChanges(key,a,b,newPublished,draft,changes){
+    if(!newPublished||!draft||!changes)return false;
+    const [type,id,locale,status]=key.split('|');
+    if(type!=='api::brand.brand'||locale!=='kk'||status!=='draft')return false;
+    if(!draft.relations.brand?.some(r=>r.documentId===id&&r.locale==='kk')||!newPublished.relations.brand?.some(r=>r.documentId===id&&r.locale==='kk'))return false;
+    const before=a.dynamic,after=b.dynamic;
+    if(!Array.isArray(before)||!Array.isArray(after)||before.length!==after.length)return false;
+    const found=[];
+    const normalized=after.map((component,i)=>{
+      const old=before[i];
+      if(old?.__component!=='sections.brand-zone-products-sliders'||component?.__component!==old.__component||!Number.isInteger(old.id)||component.id!==old.id)return component;
+      const x=old.products,y=component.products;
+      if(!x||!y||!Number.isInteger(x.count)||x.count<0||y.count!==x.count+1||!equal({...x,count:y.count},y))return component;
+      found.push({where:key,field:'dynamic['+i+'].products.count',componentId:old.id,before:x.count,after:y.count});
+      return {...component,products:{...y,count:x.count}};
+    });
+    if(!found.length||!equal(a,{...b,dynamic:normalized}))return false;
+    changes.push(...found);
+    return true;
+  }
+  function sameTargets(a,b,newPublished=null,draft=null,changes=null) {
     assert(equal(Object.keys(a).sort(),Object.keys(b).sort()), 'Изменился список проверяемых targets');
     const expectedAttributes = new Set((draft?.relations.attributes ?? []).map(x=>keyFor(attributeUid,x,'published')));
     for (const k of Object.keys(a)) {
       if (!a[k] || !b[k]) { assert(a[k] === b[k], `Изменилась доступность target ${k}`); continue; }
-      assert(equal(a[k].identity,b[k].identity) && equal(a[k].fields,b[k].fields), `Изменились данные target ${k}`);
+      assert(equal(a[k].identity,b[k].identity) && (equal(a[k].fields,b[k].fields) || brandSliderChanges(k,a[k].fields,b[k].fields,newPublished,draft,changes)), `Изменились данные target ${k}`);
       const expected = newPublished && expectedAttributes.has(k) ? [{id:newPublished.identity.id,documentId:newPublished.identity.documentId,locale:'kk'}] : a[k].product;
       assert(equal(expected,b[k].product), `Изменилась обратная связь target ${k}`);
     }
@@ -455,7 +475,7 @@
       protectRU(fresh,after,d.allowedChanges);
       sameRoot(fresh.kkDraft,after.kkDraft,'kkDraft',d.allowedChanges);
       verifyPublished(fresh.kkDraft,after.kkPublished,freshTargets,d.allowedChanges,d.unpublishedDependencies);
-      sameTargets(freshTargets,afterTargets,after.kkPublished,fresh.kkDraft);
+      sameTargets(freshTargets,afterTargets,after.kkPublished,fresh.kkDraft,d.allowedChanges);
       validateLinks(after,afterTargets);
       d.stage='success';
       await persist(d);
@@ -468,12 +488,49 @@
     }
     return d;
   }
+  async function recoverPublished(pointer,record){
+    assert(record.action==='publish_only'&&['pending','recovered_publish'].includes(record.stage)&&record.publishHttp===200&&record.beforePublish?.r&&record.beforePublish?.t&&record.after?.r&&record.after?.t&&record.before?.specs,'Не подтверждена завершённая публикация');
+    assert(/^Изменились данные target api::brand\.brand\|[a-z0-9]+\|kk\|draft$/.test(record.error||''),'Причина pending требует ручной проверки');
+    const before=record.beforePublish,saved=record.after,specs=record.before.specs,changes=[],deps=[];
+    assert(!before.r.kkPublished&&before.r.kkDraft?.data.status==='draft'&&saved.r.kkPublished,'Не подтверждены исходная и опубликованная версии KK');
+    assert(equal(record.before.r,before.r)&&equal(record.before.t,before.t)&&equal(targetSpecs(before.r),specs),'Исходный снимок не соответствует pending');
+    const verify=(r,t,allowedChanges,dependencies)=>{
+      protectRU(before.r,r,allowedChanges);
+      sameRoot(before.r.kkDraft,r.kkDraft,'kkDraft',allowedChanges);
+      verifyPublished(before.r.kkDraft,r.kkPublished,before.t,allowedChanges,dependencies);
+      sameTargets(before.t,t,r.kkPublished,before.r.kkDraft,allowedChanges);
+      validateLinks(r,t);
+    };
+    verify(saved.r,saved.t,changes,deps);
+    assert(changes.some(c=>c.field.endsWith('.products.count')&&c.where.startsWith('api::brand.brand|')),'Изменение слайдера не подтверждено');
+    phase='Recovery';lane='detail';render(pointer.documentId);
+    const [live,liveTargets]=await parallel([()=>root(pointer.documentId),()=>targets(specs)],fn=>fn());
+    const liveChanges=[],liveDeps=[];
+    verify(live,liveTargets,liveChanges,liveDeps);
+    for(const key of ['ruDraft','ruPublished','kkDraft','kkPublished'])sameRoot(saved.r[key],live[key],'recovery/'+key,liveChanges);
+    sameTargets(saved.t,liveTargets);
+    assert(equal(deps,liveDeps),'Изменились зависимости после публикации');
+    assert(!stopped(),'Recovery остановлено; журнал сохранён');
+    const recovery={documentId:pointer.documentId,previousRunId:pointer.runId,stage:'verified_publish',verifiedAt:new Date().toISOString(),allowedChanges:changes,liveAllowedChanges:liveChanges,unpublishedDependencies:deps};
+    await dbWrite('records',{...record,stage:'recovered_publish',recovery:{...recovery,live:{r:live,t:liveTargets}}});
+    localStorage.removeItem(pendingKey);
+    report.recovery=recovery;
+    report.allowedChangeRows.push(...changes.map(c=>({documentId:pointer.documentId,...c})));
+    report.dependencyRows.push(...deps.map(dep=>({productDocumentId:pointer.documentId,...dep})));
+    console.info('[Product Locale] Published pending verified; no PUT/POST',recovery);
+    phase='Config';lane='list';
+  }
   async function recoverPending(){
     const raw=localStorage.getItem(pendingKey);
     if(!raw)return;
     const pointer=JSON.parse(raw);
     const record=await dbRead('records',[pointer.runId,pointer.documentId]);
-    assert(record&&record.runId===pointer.runId&&record.documentId===pointer.documentId&&record.action==='create_and_publish'&&pointer.action===record.action,'Не подтверждён pending');
+    assert(record&&record.runId===pointer.runId&&record.documentId===pointer.documentId&&pointer.action===record.action,'Не подтверждён pending');
+    if(pointer.stage==='publish_pending'){
+      await recoverPublished(pointer,record);
+      return;
+    }
+    assert(record.action==='create_and_publish','Не подтверждён этап создания');
     assert(['create_pending','create_verified'].includes(pointer.stage)&&['pending','create_verified','recovered_create'].includes(record.stage)&&record.createHttp===200&&record.before?.r&&record.afterCreate?.r&&!record.beforePublish&&!record.publishPayload&&!record.publishHttp,'Автоматическое recovery возможно только после подтверждённого PUT без попытки Publish');
     assert(['create_verified','recovered_create'].includes(record.stage)||/^Integrity ruDraft\/InStock:/.test(record.error||''),'Причина pending требует ручной проверки');
     phase='Recovery';lane='detail';render(pointer.documentId);
