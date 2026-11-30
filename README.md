@@ -9,13 +9,14 @@
 | [`extension/extension.js`](./extension/extension.js) | Tampermonkey loader: подключает `features` и `ui-ux` через manifests, запускает кешированные модули, проверяет commit snapshot и Git blob SHA; `forceUpdate()` обновляет кеш и перезагружает CMS. |
 | [`features/alt-enter-publisher.js`](./extension/features/alt-enter-publisher.js) | Публикация текущей записи по `Alt+Enter` через штатную кнопку интерфейса Strapi. |
 | [`features/tools-launcher.js`](./extension/features/tools-launcher.js) | Панель `Alt+P`: читает `manifests/tools.json`, группирует инструменты и загружает JS из GitHub при запуске; защищает от повторного параллельного запуска. |
-| [`ui-ux/designSystem.js`](./extension/ui-ux/designSystem.js) | Общая визуальная основа: официальные токены Strapi, Light/Dark, переиспользуемые компоненты, цветовые образцы и модальные окна прогресса инструментов. |
+| [`ui-ux/designSystem.js`](./extension/ui-ux/designSystem.js) | Общая визуальная основа: официальные токены и SVG-иконки Strapi, синхронизация Light/Dark, компоненты поиска и навигации, цветовые образцы и модальные окна прогресса. |
 | [`ui-ux/collection/attribute.js`](./extension/ui-ux/collection/attribute.js) | Вкладки Content/AR/Marketing/System карточки Attribute, show/hide нативных полей. |
 | [`ui-ux/collection/product.js`](./extension/ui-ux/collection/product.js) | Вкладки контента, фильтров и системных полей Product; смысловые группы без перемещения нативных React-полей. |
 | [`ui-ux/relation/attribute.js`](./extension/ui-ux/relation/attribute.js) | Navigator торговых предложений Product.attributes: поиск, пагинация, ссылки, объём, оттенок и HEX-образцы; нативное управление связями. |
 | [`ui-ux/relation/shade.js`](./extension/ui-ux/relation/shade.js) | Реальные цветовые образцы выбранных Shade-связей в любых коллекциях; нативный поиск и механика сохранены. |
-| [`ui-ux/common/sidebar.js`](./extension/ui-ux/common/sidebar.js) | Группировка коллекций, навигация, поиск и состояние групп боковой панели. |
-| [`ui-ux/common/recordList.js`](./extension/ui-ux/common/recordList.js) | Настройка таблиц Content Manager: компактные RU/KK, переходы в записи, управление отображением строк. |
+| [`ui-ux/common/sidebar.js`](./extension/ui-ux/common/sidebar.js) | Единая боковая навигация: вложенные группы коллекций и Single Types, поиск, состояние групп, нативное глобальное меню снизу, скрытие по Alt+S. |
+| [`ui-ux/common/recordList.js`](./extension/ui-ux/common/recordList.js) | Настройка таблиц Content Manager: бейджи доступных локалей RU/KK, переходы в записи, управление отображением строк. |
+| [`ui-ux/common/recordListToolbar.js`](./extension/ui-ux/common/recordListToolbar.js) | Компактные Header и Toolbar списка: Back, заголовок и счётчик, поиск, фильтры, текущая локаль RU/KK, настройки и создание записи; CSS Grid без перемещения React-узлов. |
 | [`ui-ux/common/entryLayout.js`](./extension/ui-ux/common/entryLayout.js) | Компоновка штатных действий записи рядом с Draft/Published без копирования React-кнопок. |
 
 UI/UX разделён на `collection` (конкретные карточки), `relation` (целевые связи), `common` (общий интерфейс). Визуальный стандарт — [Strapi Design System](https://design-system.strapi.io/); `designSystem.js` загружается первым.
