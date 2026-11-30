@@ -187,7 +187,7 @@
     report.status = 'completed';
   }
 
-  const ui = designSystem.createToolStatus('Category Relations Config');
+  const ui = designSystem.createToolStatus('config/categoryRelations.js');
   const { phase: phaseLabel, detail: status } = ui;
   const stop = ui.button('Остановить');
   const save = ui.button('Скачать конфиг');
