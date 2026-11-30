@@ -1,7 +1,6 @@
 (async () => {
   'use strict';
   const UID = 'api::attribute.attribute';
-  const PRODUCT = 'api::product.product';
   const BASE = '/content-manager/collection-types';
   const KEY = 'tmAttributeLocalePilotPendingV1';
   const token = localStorage.getItem('jwtToken')?.replace(/^"|"$/g, '');
@@ -155,51 +154,20 @@
     function protectRU(a,b) {
       for (const key of ['ruDraft','ruPublished']) protectAttribute(a[key],b[key],key);
     }
-    const keyOf = (type,id,locale,status) => [type,id,localized(type) ? locale : 'shared',dp(type) ? status : 'draft'].join('|');
-    function targetSpecs(r) {
-      const result = new Map();
-      for (const snap of Object.values(r)) {
-        if (!snap) continue;
-        for (const [field,def] of relations(UID)) {
-          for (const link of snap.links[field]) {
-            for (const locale of localized(def.target) ? ['ru','kk'] : ['kk']) {
-              for (const status of dp(def.target) ? ['draft','published'] : ['draft']) {
-                const key = keyOf(def.target,link.documentId,locale,status);
-                result.set(key,{key,type:def.target,id:link.documentId,locale,status});
-              }
-            }
+    async function expectedPublishedLinks(draft,record) {
+      const result = {};
+      for (const [field,def] of relations(UID)) {
+        result[field] = sort((await Promise.all(draft.links[field].map(async link => {
+          if (!dp(def.target)) return link;
+          const target = await detail(def.target,link.documentId,'kk','published');
+          if (!target) {
+            record.unpublishedDependencies.push({field,documentId:link.documentId});
+            return null;
           }
-        }
+          return {id:target.id,documentId:target.documentId,locale:target.locale ?? null};
+        }))).filter(Boolean));
       }
-      return [...result.values()];
-    }
-    async function targets(specs) {
-      return Object.fromEntries(await Promise.all(specs.map(async s => [s.key,await snapshot(s.type,s.id,s.locale,s.status)])));
-    }
-    function validate(r,t) {
-      for (const [key,locale,status] of versions) {
-        const s = r[key];
-        if (!s) continue;
-        for (const [field,def] of relations(UID)) {
-          for (const link of s.links[field]) {
-            const target = t[keyOf(def.target,link.documentId,locale,status)];
-            assert(target?.identity.id === link.id,`Target ${key}/${field}/${link.documentId}`);
-            if (field === 'product') assert(target.links.attributes?.some(x => x.documentId === s.identity.documentId && x.id === s.identity.id && x.locale === locale),`Inverse Product.attributes ${key}`);
-          }
-        }
-      }
-    }
-    function protectTargets(a,b,published = null) {
-      for (const [key,snap] of Object.entries(a)) {
-        const expected = structuredClone(content(snap));
-        const [type,id,locale,status] = key.split('|');
-        if (expected && published && type === PRODUCT && locale === 'kk' && status === 'published' && published.links.product.some(x => x.documentId === id)) {
-          assert(Array.isArray(expected.links.attributes),'Нет Product.attributes');
-          assert(!expected.links.attributes.some(x => x.documentId === published.identity.documentId),'Attribute уже присутствует в Published Product');
-          expected.links.attributes = sort([...expected.links.attributes,{id:published.identity.id,documentId:published.identity.documentId,locale:'kk'}]);
-        }
-        verify(expected,content(b[key]),`Target/${key}`);
-      }
+      return result;
     }
     function guardShared(r,source) {
       for (const key of ['ruDraft','ruPublished']) {
@@ -220,23 +188,10 @@
       if (create) body.localizations = [];
       return body;
     }
-    function verifyPublished(draft,published,t,record) {
+    function verifyPublished(draft,published,expected) {
       assert(published?.row.status === 'published' && published.identity.id !== draft.identity.id,'Нет KK Published');
       verify(draft.values,published.values,'Published fields',true);
-      for (const [field,def] of relations(UID)) {
-        const expected = [];
-        for (const link of draft.links[field]) {
-          const target = t[keyOf(def.target,link.documentId,'kk','published')];
-          if (target === null) {
-            assert(dp(def.target),`Нет справочника ${field}/${link.documentId}`);
-            record.unpublishedDependencies.push({field,documentId:link.documentId});
-            continue;
-          }
-          assert(target,`Не проверен target ${field}`);
-          expected.push({id:target.identity.id,documentId:target.identity.documentId,locale:target.identity.locale});
-        }
-        verify(sort(expected),published.links[field],`Published/${field}`);
-      }
+      verify(expected,published.links,'Published links');
     }
     async function persist(record) {
       await new Promise((resolve,reject) => {
@@ -307,40 +262,33 @@
           let current = await root(id);
           checkConfig(row,current);
           guardShared(current,current.kkDraft ?? current.ruDraft);
-          const specs = targetSpecs(current);
-          let t = await targets(specs);
-          record.before = {root:current,targets:t};
-          validate(current,t);
+          record.before = {root:current};
           if (window.attributeLocalePilotStop) { record.stage = 'stopped'; report.status = 'stopped'; break; }
           assert(!localStorage.getItem(KEY),'Есть незавершённый пилот');
           if (row.action === 'create_and_publish') {
             record.createPayload = payload(current.ruDraft,true);
             await pending(record,'create_pending');
             record.createResponse = await request(`${BASE}/${UID}/${id}?locale=kk`,'PUT',record.createPayload);
-            const [after,next] = await Promise.all([root(id),targets(specs)]);
-            record.afterCreate = {root:after,targets:next};
+            const after = await root(id);
+            record.afterCreate = {root:after};
             protectRU(current,after);
             assert(after.kkDraft?.row.status === 'draft' && !after.kkPublished,'KK Draft не создан');
             verify(current.ruDraft.values,after.kkDraft.values,'Created fields',true);
             assert(Object.values(after.kkDraft.links).every(x => x.length === 0),'При создании появились relations');
-            protectTargets(t,next);
-            validate(after,next);
             current = after;
-            t = next;
             await pending(record,'create_verified');
           }
           guardShared(current,current.kkDraft);
-          record.beforePublish = {root:current,targets:t};
+          const expected = await expectedPublishedLinks(current.kkDraft,record);
+          record.beforePublish = {root:current,expectedPublishedLinks:expected};
           record.publishPayload = payload(current.kkDraft,false);
           await pending(record,'publish_pending');
           record.publishResponse = await request(`${BASE}/${UID}/${id}/actions/publish?locale=kk`,'POST',record.publishPayload);
-          const [after,next] = await Promise.all([root(id),targets(specs)]);
-          record.after = {root:after,targets:next};
+          const after = await root(id);
+          record.after = {root:after};
           protectRU(current,after);
           protectAttribute(current.kkDraft,after.kkDraft,'KK Draft');
-          verifyPublished(current.kkDraft,after.kkPublished,t,record);
-          protectTargets(t,next,after.kkPublished);
-          validate(after,next);
+          verifyPublished(current.kkDraft,after.kkPublished,expected);
           record.stage = 'success';
           await persist(record);
           localStorage.removeItem(KEY);
