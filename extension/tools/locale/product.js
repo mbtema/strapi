@@ -21,7 +21,7 @@
   window.productLocaleSyncerStop = false;
   const report = window.productLocaleSyncerReport = {
     startedAt: new Date().toISOString(), stage: 'preflight', requests: 0,
-    runId, plan: [], results: [], retries: 0, counters: {GET:0,PUT:0,POST:0}, audit: null, finalAudit: null
+    runId, plan: [], results: [], dependencyRows: [], allowedChangeRows: [], retries: 0, counters: {GET:0,PUT:0,POST:0}, audit: null, finalAudit: null
   };
   const stopped = () => window.productLocaleSyncerStop;
   const system = new Set(['id','documentId','locale','createdAt','updatedAt','createdBy','updatedBy','publishedAt','publishedBy','localizations','status']);
@@ -52,7 +52,7 @@
     ui.setProgress(scanning?scan.ru+scan.kk:done,scanning?scan.ruTotal+scan.kkTotal:total);
     ui.detail.textContent=[
       'RU: '+scan.ru+'/'+(scan.ruTotal||'?')+' · KK: '+scan.kk+'/'+(scan.kkTotal||'?'),
-      report.audit?'Кандидаты: '+total+' · Missing: '+report.audit.missing+' · Draft: '+report.audit.draft+' · KK без RU: '+report.audit.orphans:'',
+      report.audit?'Кандидаты: '+total+' · Missing: '+report.audit.missing+' · Draft: '+report.audit.draft+' · Уже опубликованы: '+(report.audit.published+report.audit.modified)+' · KK без RU: '+report.audit.orphans:'',
       'Обработано: '+done+'/'+total+' · Created: '+c.created+' · Published: '+c.published,
       'Success: '+c.success+' · Skipped: '+c.skipped+' · Blocked: '+c.blocked+' · Errors: '+c.errors,
       'Допустимые изменения: '+c.allowedChanges+' · Неопубликованные зависимости: '+c.unpublishedDependencies,
@@ -67,6 +67,7 @@
       req.onupgradeneeded=()=>{
         const store=req.result.createObjectStore('records',{keyPath:['runId','documentId']});
         store.createIndex('run','runId');
+        store.createIndex('stage','stage');
         req.result.createObjectStore('runs',{keyPath:'runId'});
       };
       req.onerror=()=>reject(req.error);
@@ -101,6 +102,7 @@
     const prefix='product-locale-'+runId.replace(/[:.]/g,'-');
     csv(prefix+'-results.csv',['documentId','action','status','created','published','allowedChanges','unpublishedDependencies','reason'],report.results);
     csv(prefix+'-blocked.csv',['documentId','action','reason'],report.results.filter(r=>['blocked','pending','error'].includes(r.status)));
+    csv(prefix+'-dependencies.csv',['productDocumentId','field','target','documentId','locale'],report.dependencyRows);
     if(report.auditRows)csv(prefix+'-config.csv',['documentId','ruStatus','kkStatus','action'],report.auditRows);
     if(report.finalRows)csv(prefix+'-audit.csv',['documentId','ruStatus','kkStatus','action'],report.finalRows);
     const {auditRows,finalRows,...summary}=report;
@@ -333,10 +335,10 @@
   }
   async function preflight(id,action,expectedRU) {
     const r = await root(id);
+    if (r.kkPublished) throw Object.assign(new Error('KK уже Published'),{skipped:true});
     if (!r.ruDraft) block('Нет RU Draft');
     if (r.ruDraft.data.status !== expectedRU) block('Статус RU изменился после Config');
     if (Boolean(r.ruPublished) !== (expectedRU !== 'draft')) block('Наличие RU Published не соответствует статусу');
-    if (r.kkPublished) throw Object.assign(new Error('KK уже Published'),{skipped:true});
     if (action === 'create_and_publish' && r.kkDraft) block('KK уже существует, повторить Config');
     if (action === 'publish_only' && (!r.kkDraft || r.kkDraft.data.status !== 'draft')) block('Нет KK Draft без Published');
     guardContent(r,r.kkDraft ?? r.ruDraft);
@@ -470,6 +472,17 @@
     backupButton=ui.button('Снимки');backupButton.hidden=true;backupButton.onclick=exportBackup;
     stopButton.onclick=()=>{window.productLocaleSyncerStop=true;stopButton.disabled=true;stopButton.textContent='Остановка…';};
     db=await openDB();
+    if(!localStorage.getItem(pendingKey)){
+      const unfinished=await parallel(['create_pending','create_verified','publish_pending','pending'],stage=>new Promise((resolve,reject)=>{
+        const req=db.transaction('records','readonly').objectStore('records').index('stage').getAllKeys(IDBKeyRange.only(stage));
+        req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+      }));
+      const key=unfinished.flat()[0];
+      if(key){
+        const record=await dbRead('records',key);
+        localStorage.setItem(pendingKey,JSON.stringify({runId:record.runId,documentId:record.documentId,action:record.action,stage:record.stage}));
+      }
+    }
     assert(!localStorage.getItem(journal)&&!localStorage.getItem(pendingKey),'Есть незавершённая запись. Скачайте снимок; не очищайте журнал.');
     const {json}=await request('/content-manager/content-types');
     schemas=Object.fromEntries(json.data.map(s=>[s.uid,s]));
@@ -482,7 +495,7 @@
     const config=await audit();
     report.audit=config.summary;report.auditRows=config.rows;report.plan=config.plan;
     report.stage='ready';await checkpoint();
-    phase='Config готов';render();
+    phase='Config готов';render('Проверьте объём. Только KK; bitrix_id может обнулиться, InStock null → false. Связанные записи не публикуются.');
     if(stopped()){report.stage='stopped';return;}
     if(!report.plan.length){report.stage='success';report.finalAudit=report.audit;report.finalRows=report.auditRows;return;}
     const accepted=await new Promise(resolve=>{
@@ -499,7 +512,10 @@
       render((i+1)+'/'+report.plan.length+' · '+row.documentId);
       const d=await run(row);
       const result={documentId:d.documentId,action:d.action,status:d.stage,created:d.createHttp===200?1:0,published:d.publishHttp===200?1:0,allowedChanges:d.allowedChanges.length,unpublishedDependencies:d.unpublishedDependencies.length,reason:d.error??''};
-      report.results.push(result);await checkpoint();
+      report.results.push(result);
+      report.dependencyRows.push(...d.unpublishedDependencies.map(dep=>({productDocumentId:row.documentId,...dep})));
+      report.allowedChangeRows.push(...d.allowedChanges.map(change=>({documentId:row.documentId,...change})));
+      await checkpoint();
       if(d.stage==='blocked'||d.stage==='skipped'){console.warn('[Product Locale]',result);continue;}
       if(d.stage!=='success'){report.stage=d.stage;report.error=d.error;break;}
     }
@@ -520,7 +536,7 @@
     report.finishedAt=new Date().toISOString();
     if(db){try{await checkpoint();}catch(e){report.stage='error';report.error='Checkpoint: '+e.message;}}
     console.log('[Product Locale]',report.stage,counts(),report.finalAudit);
-    if(ui?.dialog.open&&stopButton){
+    if(ui?.dialog.open&&stopButton&&exportButton&&startButton&&backupButton){
       phase='Завершено';render();
       exportButton.hidden=false;startButton.hidden=true;backupButton.hidden=!db&&!localStorage.getItem(journal);
       await new Promise(resolve=>{
@@ -529,6 +545,7 @@
         ui.dialog.addEventListener('close',resolve,{once:true});
       });
     }
+    if(ui?.dialog.open)ui.close();
     if(db)db.close();
     window.productLocaleSyncerRunning=false;
   }
