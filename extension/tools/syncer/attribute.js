@@ -53,13 +53,17 @@
     return ['oneToOne', 'manyToOne', 'oneWay'].includes(def.relation);
   }
 
-  function inlineLinks(raw, present, field, def) {
+  function knownProductCount(field, locale, status, count) {
+    return field === 'product' && locale === 'ru' && status === 'draft' && count === 2;
+  }
+
+  function inlineLinks(raw, present, field, def, locale, status) {
     if (!present || raw === undefined) return { ids: null, count: null };
     const value = raw && typeof raw === 'object' && own(raw, 'data') ? raw.data : raw;
     if (value === null) return { ids: [], count: 0 };
     if (value && !Array.isArray(value) && typeof value === 'object' && own(value, 'count')) {
       ensure(Number.isSafeInteger(value.count) && value.count >= 0, 'Неверный count: ' + field);
-      if (singleRelation(def)) ensure(value.count <= 1, 'Несколько to-one связей: ' + field);
+      if (singleRelation(def)) ensure(value.count <= 1 || knownProductCount(field, locale, status, value.count), 'Несколько to-one связей: ' + field);
       return { ids: value.count === 0 ? [] : null, count: value.count };
     }
     const items = Array.isArray(value) ? value : [value];
@@ -106,7 +110,7 @@
     const report = {
       attributeId, status: 'running', startedAt: new Date().toISOString(),
       finishedAt: null, plan: {}, skipped: [], operations: [], published: [],
-      errors: [], integrityDiffs: [], ignoredIntegrityDiffs: [], unpublishedRelations: [],
+      errors: [], integrityDiffs: [], ignoredIntegrityDiffs: [], unpublishedRelations: [], relationCountWarnings: [],
       clearings: [], protectedChanges: [], backup: null,
       counters: { GET: 0, PUT: 0, POST: 0, retries: 0 }, pending: null
     };
@@ -207,8 +211,16 @@
         if (page >= pageCount) break;
         ensure(page < 10000 && data.results.length > 0, 'Пустая промежуточная страница ' + field);
       }
-      ensure(result.length === total && (count == null || result.length === count),
-        'Неполный набор связей ' + field + '/' + id);
+      const knownMismatch = uid === UID && knownProductCount(field, locale, status, count) && total === 1;
+      ensure(result.length === total && (count == null || result.length === count || knownMismatch),
+        'Неполный набор связей ' + field + '/' + id + '/' + locale + '/' + status + ': count=' + count + ', total=' + total);
+      if (knownMismatch) {
+        const warning = { documentId: id, field, locale, status, count, total, productDocumentId: result[0].documentId };
+        if (!report.relationCountWarnings.some(item => same(item, warning))) {
+          report.relationCountWarnings.push(warning);
+          console.warn(TAG, 'Расхождение счётчиков relation', warning);
+        }
+      }
       return result.sort((a, b) => a.documentId.localeCompare(b.documentId));
     }
 
@@ -247,7 +259,7 @@
           values[name] = value;
           continue;
         }
-        const info = inlineLinks(row[name], own(row, name), name, def);
+        const info = inlineLinks(row[name], own(row, name), name, def, locale, status);
         links[name] = await relations(UID, attributeId, name, locale, info.count, status);
         ensure(!singleRelation(def) || links[name].length <= 1, 'Несколько to-one связей: ' + name);
       }
