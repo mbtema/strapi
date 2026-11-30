@@ -56,6 +56,10 @@
     {
       "file": "locale/product.js",
       "group": "locale"
+    },
+    {
+      "file": "locale/attribute.js",
+      "group": "locale"
     }
   ]
 }
