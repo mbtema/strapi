@@ -5,12 +5,12 @@
     'https://raw.githubusercontent.com/mbtema/strapi/';
   const COMMIT_RE = /^[0-9a-f]{40}$/;
   const OVERLAY_ID = 'tm-tools-launcher-overlay';
-  const TOOL_PATH_RE = /^(?:syncer|service|extractor|pusher|catalog|config)\/[a-z][a-zA-Z0-9-]*\.js$/;
+  const TOOL_PATH_RE = /^(?:syncer|service|extractor|pusher|catalog|config|locale)\/[a-z][a-zA-Z0-9-]*\.js$/;
   const ACTIVE_RUNS_KEY = '__tmToolsLauncherActiveRuns';
 
   const TOOL_COLUMNS = [
     ['extractor', 'pusher', 'catalog'],
-    ['config', 'syncer'],
+    ['config', 'syncer', 'locale'],
     ['service']
   ];
 
