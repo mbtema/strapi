@@ -777,7 +777,7 @@
     };
     const header = add(dialog, 'div', '', 'tm-as-header');
     const heading = add(header, 'div');
-    add(heading, 'h2', 'Attribute Sync').id = 'tm-as-heading';
+    add(heading, 'h2', 'syncer/attribute.js').id = 'tm-as-heading';
     add(heading, 'p', 'Синхронизация полей и связей RU → KK', 'tm-ds-meta');
     const cross = button(header, '×', 'tm-as-close');
     cross.setAttribute('aria-label', 'Закрыть');
