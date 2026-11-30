@@ -617,7 +617,7 @@
   }
   try{
     assert(window.__tmStrapiDesignSystem?.createToolStatus&&window.__tmStrapiDesignSystem?.formatToolProgress,'Design System недоступна. Выполните forceUpdate()');
-    ui=window.__tmStrapiDesignSystem.createToolStatus('Product Locale');
+    ui=window.__tmStrapiDesignSystem.createToolStatus('locale/product.js');
     ui.open();
     stopButton=ui.button('Остановить');
     startButton=ui.button('Запустить');startButton.hidden=true;
