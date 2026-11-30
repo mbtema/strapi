@@ -474,8 +474,8 @@
     const pointer=JSON.parse(raw);
     const record=await dbRead('records',[pointer.runId,pointer.documentId]);
     assert(record&&record.runId===pointer.runId&&record.documentId===pointer.documentId&&record.action==='create_and_publish'&&pointer.action===record.action,'Не подтверждён pending');
-    assert(['create_pending','create_verified'].includes(pointer.stage)&&['pending','create_verified'].includes(record.stage)&&record.createHttp===200&&record.before?.r&&record.afterCreate?.r&&!record.beforePublish&&!record.publishPayload&&!record.publishHttp,'Автоматическое recovery возможно только после подтверждённого PUT без попытки Publish');
-    assert(record.stage==='create_verified'||/^Integrity ruDraft\/InStock:/.test(record.error||''),'Причина pending требует ручной проверки');
+    assert(['create_pending','create_verified'].includes(pointer.stage)&&['pending','create_verified','recovered_create'].includes(record.stage)&&record.createHttp===200&&record.before?.r&&record.afterCreate?.r&&!record.beforePublish&&!record.publishPayload&&!record.publishHttp,'Автоматическое recovery возможно только после подтверждённого PUT без попытки Publish');
+    assert(['create_verified','recovered_create'].includes(record.stage)||/^Integrity ruDraft\/InStock:/.test(record.error||''),'Причина pending требует ручной проверки');
     phase='Recovery';lane='detail';render(pointer.documentId);
     const before=record.before,created=record.afterCreate,changes=[];
     const verifyCreate=(r,t,where)=>{
@@ -555,13 +555,19 @@
     backupButton=ui.button('Снимки');backupButton.hidden=true;backupButton.onclick=exportBackup;
     stopButton.onclick=()=>{window.productLocaleSyncerStop=true;stopButton.disabled=true;stopButton.textContent='Остановка…';};
     db=await openDB();
-    if(!localStorage.getItem(pendingKey)){
+    {
       const unfinished=await parallel(['create_pending','create_verified','publish_pending','pending'],stage=>new Promise((resolve,reject)=>{
         const req=db.transaction('records','readonly').objectStore('records').index('stage').getAllKeys(IDBKeyRange.only(stage));
         req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
       }));
-      const key=unfinished.flat()[0];
-      if(key){
+      const keys=unfinished.flat();
+      assert(keys.length<=1,'Несколько незавершённых записей. Требуется ручная проверка журнала.');
+      const key=keys[0];
+      if(key&&localStorage.getItem(pendingKey)){
+        const p=JSON.parse(localStorage.getItem(pendingKey));
+        assert(equal(key,[p.runId,p.documentId]),'Pending не совпадает с журналом');
+      }
+      if(key&&!localStorage.getItem(pendingKey)){
         const record=await dbRead('records',key);
         localStorage.setItem(pendingKey,JSON.stringify({runId:record.runId,documentId:record.documentId,action:record.action,stage:record.stage}));
       }
