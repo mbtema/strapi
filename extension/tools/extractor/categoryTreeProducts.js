@@ -2,7 +2,7 @@
   'use strict';
   const designSystem = window.__tmStrapiDesignSystem;
   if (!designSystem?.createToolProgress) throw Error('Обновите расширения через forceUpdate()');
-  const __tm = designSystem.createToolProgress('categoryTreeProducts.js');
+  const __tm = designSystem.createToolProgress('extractor/categoryTreeProducts.js');
   try {
 
 
