@@ -50,22 +50,35 @@
     }
     return c;
   }
+  let lastLog=-Infinity,lastLogPhase='';
   function render(message=''){
     if(!ui)return;
-    const c=counts(),done=report.results.length,total=report.plan.length,scanning=phase==='Config'||phase==='Verify';
-    ui.phase.textContent=phase+' · '+(message||report.stage);
-    ui.setProgress(scanning?scan.ru+scan.kk:done,scanning?scan.ruTotal+scan.kkTotal:total);
-    ui.detail.textContent=[
-      'RU: '+scan.ru+'/'+(scan.ruTotal||'?')+' · KK: '+scan.kk+'/'+(scan.kkTotal||'?'),
-      report.audit?'Кандидаты: '+total+' · Missing: '+report.audit.missing+' · Draft: '+report.audit.draft+' · Уже опубликованы: '+(report.audit.published+report.audit.modified)+' · KK без RU: '+report.audit.orphans:'',
-      'Обработано: '+done+'/'+total+' · Created: '+c.created+' · Published: '+c.published,
-      'Success: '+c.success+' · Skipped: '+c.skipped+' · Blocked: '+c.blocked+' · Errors: '+c.errors,
-      'Допустимые изменения: '+c.allowedChanges+' · Неопубликованные зависимости: '+c.unpublishedDependencies,
-      'GET: '+report.counters.GET+' · PUT: '+report.counters.PUT+' · POST: '+report.counters.POST+' · Повторы: '+report.retries,
-      'GET concurrency: '+currentTuning().current+' · Best: '+currentTuning().bestConcurrency+' @ '+(currentTuning().bestThroughput||0).toFixed(2)+' req/s'+(syncStart?' · Скорость: '+(done/Math.max(.001,(Date.now()-syncStart)/60000)).toFixed(1)+'/мин':''),
-      report.recovery?'Recovery: '+report.recovery.documentId+' · '+report.recovery.stage:'',
-      report.error||''
-    ].filter(Boolean).join('\n');
+    const done=report.results.length,total=report.plan.length,scanning=phase==='Config'||phase==='Verify',recovery=phase==='Recovery';
+    const processed=scanning?scan.ru+scan.kk:recovery?0:done;
+    const planned=scanning?scan.ruTotal+scan.kkTotal:recovery?1:total;
+    const terminal=phase==='Завершено';
+    const labels={Config:'Чтение Product RU и KK',Verify:'Финальная проверка',Recovery:'Проверка предыдущей операции','Config готов':'Готово к запуску',Syncer:'Нормализация Product KK'};
+    const outcomes={success:'Завершено',partial:'Завершено с исключениями',pending:'Остановлено. Требуется проверка',error:'Ошибка. Подробнее в Console',stopped:'Остановлено',cancelled:'Отменено'};
+    ui.phase.textContent=terminal?(outcomes[report.stage]||'Завершено'):(labels[phase]||phase);
+    ui.setProgress(processed,planned);
+    ui.detail.textContent=phase==='Config готов'
+      ? 'К обработке: '+total+' (создание: '+report.audit.missing+', публикация: '+report.audit.draft+')'
+      : window.__tmStrapiDesignSystem.formatToolProgress(processed,planned);
+    if(terminal){
+      const c=counts();
+      if(c.errors||c.blocked||c.skipped)ui.detail.textContent+=' · Успешно: '+c.success+' · Исключено: '+(c.blocked+c.skipped)+' · Ошибки: '+c.errors;
+    }
+    const now=performance.now();
+    if(terminal||phase!==lastLogPhase||now-lastLog>=5000){
+      console.log('[Product Locale]',phase,message||report.stage,{
+        scan:{...scan},audit:report.audit,finalAudit:report.finalAudit,done,total,counts:counts(),
+        requests:{...report.counters},retries:report.retries,concurrency:currentTuning().current,
+        bestConcurrency:currentTuning().bestConcurrency,bestThroughput:currentTuning().bestThroughput,
+        recordsPerMinute:syncStart?done/Math.max(.001,(Date.now()-syncStart)/60000):null,
+        recovery:report.recovery,error:report.error
+      });
+      lastLog=now;lastLogPhase=phase;
+    }
   }
   function openDB(){
     return new Promise((resolve,reject)=>{
@@ -603,7 +616,7 @@
     return {rows,plan,summary};
   }
   try{
-    assert(window.__tmStrapiDesignSystem?.createToolStatus,'Design System недоступна. Выполните forceUpdate()');
+    assert(window.__tmStrapiDesignSystem?.createToolStatus&&window.__tmStrapiDesignSystem?.formatToolProgress,'Design System недоступна. Выполните forceUpdate()');
     ui=window.__tmStrapiDesignSystem.createToolStatus('Product Locale');
     ui.open();
     stopButton=ui.button('Остановить');
