@@ -165,6 +165,13 @@
         return true;
     }
 
+    function formatToolProgress(done, total) {
+        const count = Number.isFinite(done) ? Math.max(0, done) : 0;
+        return Number.isFinite(total) && total > 0
+            ? count + ' / ' + total + ' · ' + Math.min(100, 100 * count / total).toFixed(1) + '%'
+            : count + ' / —';
+    }
+
     function createToolStatus(title) {
         const dialog = document.createElement('dialog');
         dialog.setAttribute('data-tm-tool-dialog', '');
@@ -247,7 +254,7 @@
             start: performance.now(), phaseStart: performance.now(),
             failed: 0, concurrency: null, best: null
         };
-        let finished = false;
+        let finished = false, lastLog = -Infinity, lastPhase = '';
 
         stop.onclick = () => {
             st.stop = true;
@@ -256,19 +263,23 @@
         };
 
         function render() {
-            const elapsed = Math.max(.001, (performance.now() - st.phaseStart) / 1000);
+            const now = performance.now();
+            const elapsed = Math.max(.001, (now - st.phaseStart) / 1000);
             const speed = st.done / elapsed;
-            const pct = st.total ? Math.min(100, 100 * st.done / st.total) : 0;
-            ui.phase.textContent = st.phase;
+            ui.phase.textContent = st.phase.startsWith('Ошибка:') ? 'Ошибка. Подробнее в Console' : st.phase;
             ui.setProgress(st.done, st.total);
-            ui.detail.textContent = st.done + ' / ' + (st.total || '?') +
-                (st.total ? ' (' + pct.toFixed(1) + '%)' : '') +
-                '\nСкорость: ' + speed.toFixed(1) + '/сек' +
-                '\nОшибки: ' + st.failed +
-                (st.concurrency === null ? '' : ' · concurrency: ' + st.concurrency) +
-                (st.best === null ? '' : ' · best: ' + st.best) +
-                '\nETA: ' + (speed && st.total ? Math.max(0, Math.ceil((st.total - st.done) / speed)) + ' сек' : '—') +
-                ' · прошло: ' + Math.ceil((performance.now() - st.start) / 1000) + ' сек';
+            ui.detail.textContent = formatToolProgress(st.done, st.total);
+            if (finished && st.failed) ui.detail.textContent += ' · Ошибки: ' + st.failed;
+            if (finished || st.phase !== lastPhase || now - lastLog >= 5000) {
+                console.log('[' + title + ']', st.phase, {
+                    done: st.done, total: st.total, failed: st.failed,
+                    speed, concurrency: st.concurrency, best: st.best,
+                    etaSeconds: speed && st.total ? Math.max(0, Math.ceil((st.total - st.done) / speed)) : null,
+                    elapsedSeconds: Math.ceil((now - st.start) / 1000)
+                });
+                lastLog = now;
+                lastPhase = st.phase;
+            }
         }
 
         function phase(name, total = 0) {
@@ -780,7 +791,7 @@
     `;
     if (!document.getElementById(STYLE_ID)) (document.head || root).appendChild(style);
 
-    window[KEY] = { syncTheme, setColorSwatch, createToolStatus, createToolProgress, createIcon, createSearch };
+    window[KEY] = { syncTheme, setColorSwatch, createToolStatus, createToolProgress, formatToolProgress, createIcon, createSearch };
     new MutationObserver(syncTheme).observe(root, {
         attributes: true, attributeFilter: ['class', 'style']
     });
