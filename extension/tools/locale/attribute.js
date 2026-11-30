@@ -337,7 +337,6 @@
       if (!s) continue;
       for (const f of fields) {
         const attr=schemas[uid].attributes[f];
-        if (attr.required && (s.data[f]===null || s.data[f]==='')) block(`Required ${key}/${f}`);
         if (attr.pluginOptions?.i18n?.localized!==true && key.startsWith('ru') && !equal(s.fields[f],source.fields[f])) {
           if (allowed(f,s.fields[f],source.fields[f])) changes.push({where:'shared/'+key,field:f,before:s.fields[f],after:source.fields[f]});
           else block(`Общее поле различается ${key}/${f}`);
@@ -604,6 +603,7 @@
       if(d.stage!=='success'){report.stage=d.stage;report.error=d.error;break;}
     }
     if(report.stage==='running'){
+      if(stopped()){report.stage='stopped';return;}
       phase='Verify';render();
       const final=await audit();
       report.finalAudit=final.summary;report.finalRows=final.rows;
