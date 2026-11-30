@@ -8,7 +8,7 @@
   const RUN_KEY = '__tmCategoryRelationsConfigRunning';
   if (window[RUN_KEY]) return;
   const designSystem = window.__tmStrapiDesignSystem;
-  if (!designSystem?.createToolStatus) throw Error('Обновите расширения через forceUpdate()');
+  if (!designSystem?.createToolStatus || !designSystem?.formatToolProgress) throw Error('Обновите расширения через forceUpdate()');
   window[RUN_KEY] = true;
 
   const report = {
@@ -201,15 +201,23 @@
   save.onclick = () => download('category-relations-config.csv', configCsv());
   review.onclick = () => download('category-relations-config-blocked.csv', blockedCsv());
 
+  let lastLog = -Infinity, lastPhase = '';
   function render(phase, id = '', reading = null) {
-    phaseLabel.textContent = phase;
-    status.textContent = 'Проверено: ' + report.checked + '/' + report.total +
-      '\nС расхождениями: ' + report.differences.length +
-      '\nСовпадают: ' + report.matched + ' · Исключено: ' + report.blocked.length +
-      (id ? '\nCategory: ' + id : '');
-    ui.setProgress(reading ? reading.loaded : report.checked,
-      reading ? reading.total : report.total);
-    if (stopped && report.status === 'running') status.textContent += '\nОстановка…';
+    const label = reading ? phase.split(':')[0] : phase;
+    const done = reading ? reading.loaded : report.checked;
+    const total = reading ? reading.total : report.total;
+    phaseLabel.textContent = label.startsWith('Ошибка:') ? 'Ошибка. Подробнее в Console' : label;
+    ui.setProgress(done, total);
+    status.textContent = designSystem.formatToolProgress(done, total);
+    if (report.status !== 'running' && !reading && report.differences.length) status.textContent += ' · К синхронизации: ' + report.differences.length;
+    if (stopped && report.status === 'running') status.textContent += ' · Остановка…';
+    const now = performance.now();
+    if (report.status !== 'running' || label !== lastPhase || now - lastLog >= 5000) {
+      console.log(TAG, phase, { documentId: id, done, total, checked: report.checked, matched: report.matched,
+        differences: report.differences.length, blocked: report.blocked.length, requests: report.requests });
+      lastLog = now;
+      lastPhase = label;
+    }
   }
 
   try {
