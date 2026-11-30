@@ -760,9 +760,6 @@
       '[data-tm-attribute-sync] .tm-as-primary:not(:disabled){background:var(--tm-ds-buttonPrimary600);border-color:var(--tm-ds-buttonPrimary600);color:var(--tm-ds-buttonNeutral0)}',
       '[data-tm-attribute-sync] .tm-as-primary:hover:not(:disabled){background:var(--tm-ds-primary500)}',
       '[data-tm-attribute-sync] .tm-as-close{width:32px;padding:0;font-size:20px;flex-shrink:0}',
-      '[data-tm-attribute-sync] .tm-as-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}',
-      '[data-tm-attribute-sync] .tm-as-metric{padding:12px;border:1px solid var(--tm-ds-neutral200);border-radius:6px;min-width:0}',
-      '[data-tm-attribute-sync] .tm-as-value{font-size:24px;font-weight:600;line-height:1.2;margin-top:4px;font-variant-numeric:tabular-nums}',
       '@media(max-width:420px){[data-tm-attribute-sync]{padding:16px}[data-tm-attribute-sync] .tm-as-actions>button{flex:1}}'
     ].join('\n');
 
@@ -830,19 +827,6 @@
     const percent = add(resultLine, 'span', '', 'tm-ds-meta');
     const progress = add(result, 'progress');
     progress.setAttribute('aria-label', 'Прогресс синхронизации');
-    const metrics = add(result, 'div', '', 'tm-as-metrics');
-    const values = {};
-    for (const [key, label, tone] of [
-      ['completed', 'Успешно', 'success'],
-      ['partial', 'Частично', 'warning'],
-      ['stopped', 'Ошибки', 'error'],
-      ['pending', 'Осталось', '']
-    ]) {
-      const metric = add(metrics, 'div', '', 'tm-as-metric');
-      add(metric, 'p', label, 'tm-ds-meta');
-      values[key] = add(metric, 'p', '0', 'tm-as-value');
-      if (tone) values[key].dataset.tone = tone;
-    }
     const detail = add(result, 'p', '', 'tm-ds-meta');
     detail.setAttribute('role', 'status');
     const resultError = add(result, 'p', '', 'tm-ds-text tm-as-note');
@@ -916,17 +900,16 @@
       progress.max = Math.max(total, 1);
       progress.value = done;
       percent.textContent = done + ' / ' + total + ' · ' + Math.round(100 * done / Math.max(total, 1)) + '%';
-      for (const key of Object.keys(values))
-        values[key].textContent = String(report.rows.filter(row => row.status === key).length);
       detail.textContent = running
-        ? (window.attributeSyncStop === true ? 'Остановка после текущей записи…' : id ? 'Текущая Attribute: ' + id : 'Обработка…')
-        : 'Полей с расхождениями: ' + report.rows.reduce((n, row) => n + (row.changedFields || 0), 0) + ' · Подключено: ' + report.rows.reduce((n, row) => n + (row.added || 0), 0) +
-          ' · Отключено: ' + report.rows.reduce((n, row) => n + (row.removed || 0), 0) +
-          ' · Опубликовано: ' + report.rows.reduce((n, row) => n + (row.published || 0), 0) +
-          ' · Предупреждений: ' + report.rows.reduce((n, row) => n + (row.warnings || 0), 0);
+        ? (window.attributeSyncStop === true ? 'Остановка после текущей записи…' : '')
+        : 'Успешно: ' + report.rows.filter(row => row.status === 'completed').length +
+          ' · Исключения: ' + report.rows.filter(row => ['partial', 'stopped'].includes(row.status)).length;
+      detail.hidden = !detail.textContent;
       const error = report.status === 'stopped' ? report.reports.at(-1)?.errors.join('; ') || '' : '';
-      resultError.textContent = error;
+      resultError.textContent = error ? 'Ошибка. Подробнее в Console' : '';
       resultError.hidden = !error;
+      if (error) console.error(TAG, error);
+      if (!running) console.log(TAG, 'Итог обработки', report);
       render();
     }
 
@@ -996,6 +979,7 @@
     };
     stop.onclick = () => {
       window.attributeSyncStop = true;
+      detail.hidden = false;
       detail.textContent = 'Остановка после текущей записи…';
       render();
     };
@@ -1025,7 +1009,7 @@
         }
       } catch (error) {
         phase.textContent = 'Ошибка синхронизации';
-        resultError.textContent = error.message;
+        resultError.textContent = 'Ошибка. Подробнее в Console';
         resultError.hidden = false;
         console.error(TAG, error);
       } finally {
