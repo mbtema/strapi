@@ -10,6 +10,10 @@
       "group": "sync"
     },
     {
+      "file": "sync/products.js",
+      "group": "sync"
+    },
+    {
       "file": "locale/product.js",
       "group": "locale"
     },
