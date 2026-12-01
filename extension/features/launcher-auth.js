@@ -31,13 +31,16 @@
       dialog.setAttribute('data-tm-created', 'launcher-auth');
       dialog.setAttribute('data-tm-ds', '');
       dialog.setAttribute('aria-label', 'Authorization');
-      dialog.style.width = 'min(420px, calc(100vw - 32px))';
+      dialog.setAttribute('data-tm-launcher', 'auth');
       const title = document.createElement('h2');
       title.className = 'tm-ds-heading tm-ds-tool-title';
       title.textContent = 'Authorization';
+      const description = document.createElement('p');
+      description.className = 'tm-ds-meta tm-ds-launcher-description';
+      description.textContent = 'Enter your password to access Tools and Workflows.';
       const form = document.createElement('form');
       const body = document.createElement('div');
-      body.className = 'tm-ds-tool-body';
+      body.className = 'tm-ds-launcher-form';
       const label = document.createElement('label');
       label.className = 'tm-ds-text';
       label.textContent = 'Password';
@@ -46,25 +49,19 @@
       input.className = 'tm-ds-input';
       input.autocomplete = 'off';
       input.required = true;
-      input.style.width = '100%';
+      input.placeholder = 'Enter password';
       input.id = 'tm-launcher-password';
       label.htmlFor = input.id;
       const status = document.createElement('p');
-      status.className = 'tm-ds-meta';
+      status.className = 'tm-ds-meta tm-ds-launcher-error';
       status.setAttribute('role', 'alert');
-      status.style.color = 'var(--tm-ds-danger600)';
+      status.id = 'tm-launcher-password-error';
       status.hidden = true;
-      const actions = document.createElement('div');
-      actions.className = 'tm-ds-tool-actions';
-      const cancel = document.createElement('button');
-      cancel.type = 'button';
-      cancel.className = 'tm-ds-button';
-      cancel.textContent = 'Cancel';
+      input.setAttribute('aria-describedby', status.id);
       const unlock = document.createElement('button');
       unlock.type = 'submit';
-      unlock.className = 'tm-ds-button';
+      unlock.className = 'tm-ds-button tm-ds-button-primary';
       unlock.textContent = 'Unlock';
-      unlock.setAttribute('aria-current', 'page');
       let done = false;
 
       function finish(result) {
@@ -76,7 +73,6 @@
         resolve(result);
       }
 
-      cancel.addEventListener('click', () => finish(false));
       dialog.addEventListener('cancel', event => {
         event.preventDefault();
         finish(false);
@@ -88,6 +84,11 @@
           if (event.clientX < bounds.left || event.clientX > bounds.right ||
               event.clientY < bounds.top || event.clientY > bounds.bottom) finish(false);
         }
+      });
+
+      input.addEventListener('input', () => {
+        status.hidden = true;
+        input.removeAttribute('aria-invalid');
       });
 
       form.addEventListener('submit', async event => {
@@ -106,6 +107,7 @@
             return;
           }
           status.textContent = 'Incorrect password';
+          input.setAttribute('aria-invalid', 'true');
         } catch (error) {
           console.warn('[Launcher Auth]', error);
           status.textContent = 'Authorization unavailable';
@@ -120,10 +122,12 @@
         }
       });
 
-      body.append(label, input, status);
-      actions.append(cancel, unlock);
-      form.append(body, actions);
-      dialog.append(title, form);
+      const field = document.createElement('div');
+      field.className = 'tm-ds-launcher-field';
+      field.append(label, input, status);
+      body.append(field, unlock);
+      form.append(body);
+      dialog.append(title, description, form);
       document.body.appendChild(dialog);
       try {
         dialog.showModal();

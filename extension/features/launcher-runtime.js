@@ -191,45 +191,42 @@
     const running = activeRuns.has(file);
     const node = button(parent, (label || tool.file.split('/').pop()) + (running ? ' · запущен' : ''));
     node.disabled = running;
-    node.style.width = '100%';
-    node.style.justifyContent = 'flex-start';
-    node.style.overflowWrap = 'anywhere';
+    node.classList.add(label ? 'tm-ds-launcher-stage' : 'tm-ds-launcher-item');
     node.addEventListener('click', () => runTool(options, tool, status, dialog));
   }
 
-  function section(grid, title) {
-    const node = add(grid, 'section');
-    Object.assign(node.style, {
-      display: 'flex', flexDirection: 'column', gap: 'var(--tm-ds-space2)',
-      minWidth: '0', padding: 'var(--tm-ds-space3)',
-      border: '1px solid var(--tm-ds-neutral200)', borderRadius: 'var(--tm-ds-radius)',
-      background: 'var(--tm-ds-neutral100)'
-    });
-    add(node, 'h3', title, 'tm-ds-heading').style.fontSize = 'var(--tm-ds-small-size)';
+  function section(column, title) {
+    const node = add(column, 'section', '', 'tm-ds-launcher-section');
+    add(node, 'h3', title, 'tm-ds-sigma');
     return node;
   }
 
   function render(grid, options, entries, status, dialog) {
-    for (const group of options.groups) {
-      const items = entries.filter(item => item.group === group);
-      if (!items.length) continue;
-      const node = section(grid, group);
-      if (group !== 'sync') {
-        items.forEach(item => toolButton(node, options, item, status, dialog));
-        continue;
-      }
-      const names = [...new Set(items.map(item => item.file.split('/').pop()))];
-      for (const name of names) {
-        const row = add(node, 'div');
-        row.style.marginBottom = 'var(--tm-ds-space2)';
-        add(row, 'div', name.replace(/\.js$/, ''), 'tm-ds-text');
-        const actions = add(row, 'div');
-        Object.assign(actions.style, {display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--tm-ds-space2)'});
-        for (const stage of ['config', 'syncer']) {
-          const item = items.find(entry => entry.file === 'sync/' + stage + '/' + name);
-          if (item) toolButton(actions, options, item, status, dialog, stage === 'config' ? 'Config' : 'Syncer');
+    const columns = options.root === 'tools'
+      ? [['catalog', 'extractor'], ['pusher', 'service']]
+      : options.groups.map(group => [group]);
+    for (const groups of columns) {
+      const column = add(grid, 'div', '', 'tm-ds-launcher-column');
+      for (const group of groups) {
+        const items = entries.filter(item => item.group === group);
+        if (!items.length) continue;
+        const node = section(column, group);
+        if (group !== 'sync') {
+          items.forEach(item => toolButton(node, options, item, status, dialog));
+          continue;
+        }
+        const names = [...new Set(items.map(item => item.file.split('/').pop()))];
+        for (const name of names) {
+          const row = add(node, 'div', '', 'tm-ds-launcher-workflow');
+          add(row, 'div', name.replace(/\.js$/, ''), 'tm-ds-text');
+          const actions = add(row, 'div', '', 'tm-ds-launcher-stages');
+          for (const stage of ['config', 'syncer']) {
+            const item = items.find(entry => entry.file === 'sync/' + stage + '/' + name);
+            if (item) toolButton(actions, options, item, status, dialog, stage === 'config' ? 'Config' : 'Syncer');
+          }
         }
       }
+      if (!column.childElementCount) column.remove();
     }
   }
 
@@ -250,23 +247,15 @@
       dialog.setAttribute('data-tm-created', options.root + '-launcher');
       dialog.setAttribute('data-tm-ds', '');
       dialog.setAttribute('aria-label', options.title);
-      dialog.style.width = 'min(' + (options.root === 'tools' ? '1000px' : '760px') + ', calc(100vw - 32px))';
-      add(dialog, 'h2', options.title, 'tm-ds-heading tm-ds-tool-title');
+      dialog.setAttribute('data-tm-launcher', options.root);
+      const title = add(dialog, 'h2', options.title, 'tm-ds-heading tm-ds-tool-title');
+      title.tabIndex = -1;
+      title.setAttribute('autofocus', '');
       const body = add(dialog, 'div', '', 'tm-ds-tool-body');
-      const grid = add(body, 'div');
-      Object.assign(grid.style, {
-        display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))',
-        gap: 'var(--tm-ds-space3)', alignItems: 'start'
-      });
+      const grid = add(body, 'div', '', 'tm-ds-launcher-grid');
       const status = add(body, 'p', '', 'tm-ds-text tm-ds-tool-detail');
       status.setAttribute('role', 'status');
       setStatus(status, 'Загрузка...');
-      const actions = add(dialog, 'div', '', 'tm-ds-tool-actions');
-      button(actions, 'Lock').addEventListener('click', () => {
-        auth.lock();
-        closeLauncher(dialog);
-      });
-      button(actions, 'Close').addEventListener('click', () => closeLauncher(dialog));
       dialog.addEventListener('cancel', event => {
         event.preventDefault();
         closeLauncher(dialog);
@@ -282,6 +271,7 @@
       current = { dialog, options, loading: false };
       try {
         dialog.showModal();
+        title.focus();
         const items = await loadManifest(options);
         if (!dialog.open || current?.dialog !== dialog) return;
         if (!items.length) throw new Error('Пустой manifest: ' + options.root);

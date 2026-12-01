@@ -783,6 +783,85 @@
             gap:var(--tm-ds-space2);margin-top:var(--tm-ds-space5);
             padding-top:var(--tm-ds-space4);border-top:1px solid var(--tm-ds-neutral200)
         }
+
+        [data-tm-tool-dialog][data-tm-launcher]{
+            width:min(680px,calc(100vw - 32px))
+        }
+        [data-tm-tool-dialog][data-tm-launcher="auth"]{
+            width:min(400px,calc(100vw - 32px))
+        }
+        [data-tm-launcher] .tm-ds-tool-title:focus{outline:none}
+        [data-tm-launcher] .tm-ds-tool-body{margin-top:var(--tm-ds-space5)}
+        [data-tm-launcher] .tm-ds-launcher-grid{
+            display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+            gap:var(--tm-ds-space6);align-items:start
+        }
+        [data-tm-launcher] .tm-ds-launcher-column{
+            display:flex;flex-direction:column;gap:var(--tm-ds-space5);min-width:0
+        }
+        [data-tm-launcher] .tm-ds-launcher-section{
+            display:flex;flex-direction:column;gap:var(--tm-ds-space1);min-width:0
+        }
+        [data-tm-launcher] .tm-ds-launcher-section>.tm-ds-sigma{
+            margin:0 0 var(--tm-ds-space1);padding:0 var(--tm-ds-space2)
+        }
+        [data-tm-ds] .tm-ds-button.tm-ds-launcher-item{
+            width:100%;justify-content:flex-start;padding:0 var(--tm-ds-space2);
+            border-color:transparent;background:transparent;
+            font-size:var(--tm-ds-text-size);font-weight:var(--tm-ds-font-regular);
+            overflow-wrap:anywhere;text-align:left
+        }
+        [data-tm-ds] .tm-ds-button.tm-ds-launcher-item:hover:not(:disabled){
+            background:var(--tm-ds-neutral100);border-color:var(--tm-ds-neutral200)
+        }
+        [data-tm-ds] .tm-ds-button.tm-ds-launcher-item:active:not(:disabled){
+            background:var(--tm-ds-neutral150)
+        }
+        [data-tm-ds] .tm-ds-button.tm-ds-launcher-item:disabled{
+            color:var(--tm-ds-neutral600);background:transparent
+        }
+        [data-tm-launcher] .tm-ds-launcher-workflow{
+            display:flex;flex-direction:column;gap:var(--tm-ds-space2);
+            padding:var(--tm-ds-space2);min-width:0
+        }
+        [data-tm-launcher] .tm-ds-launcher-workflow>.tm-ds-text{
+            font-weight:var(--tm-ds-font-semibold);overflow-wrap:anywhere
+        }
+        [data-tm-launcher] .tm-ds-launcher-stages{
+            display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--tm-ds-space2)
+        }
+        [data-tm-launcher] .tm-ds-launcher-description{
+            margin:var(--tm-ds-space2) 0 0
+        }
+        [data-tm-launcher] .tm-ds-launcher-form{
+            display:flex;flex-direction:column;gap:var(--tm-ds-space4);
+            margin-top:var(--tm-ds-space5)
+        }
+        [data-tm-launcher] .tm-ds-launcher-field{
+            display:flex;flex-direction:column;gap:var(--tm-ds-space1)
+        }
+        [data-tm-launcher] .tm-ds-launcher-field>label{
+            font-weight:var(--tm-ds-font-bold);font-size:var(--tm-ds-small-size)
+        }
+        [data-tm-launcher] .tm-ds-launcher-field>.tm-ds-input{width:100%}
+        [data-tm-launcher] .tm-ds-launcher-error{
+            margin:0;color:var(--tm-ds-danger600)
+        }
+        [data-tm-ds] .tm-ds-input[aria-invalid="true"]{border-color:var(--tm-ds-danger600)}
+        [data-tm-ds] .tm-ds-input[aria-invalid="true"]:focus{
+            box-shadow:0 0 0 1px var(--tm-ds-danger600)
+        }
+        [data-tm-ds] .tm-ds-button.tm-ds-button-primary:not(:disabled){
+            background:var(--tm-ds-buttonPrimary600);border-color:var(--tm-ds-buttonPrimary600);
+            color:var(--tm-ds-buttonNeutral0)
+        }
+        [data-tm-ds] .tm-ds-button.tm-ds-button-primary:hover:not(:disabled){
+            background:var(--tm-ds-buttonPrimary500);border-color:var(--tm-ds-buttonPrimary500)
+        }
+        @media(max-width:520px){
+            [data-tm-launcher] .tm-ds-launcher-grid{grid-template-columns:1fr}
+        }
+
         @media(max-width:420px){
             [data-tm-tool-dialog]{padding:var(--tm-ds-space4)}
             [data-tm-tool-dialog] .tm-ds-tool-actions>button{flex:1}
