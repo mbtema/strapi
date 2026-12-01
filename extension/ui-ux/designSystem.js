@@ -784,52 +784,72 @@
             padding-top:var(--tm-ds-space4);border-top:1px solid var(--tm-ds-neutral200)
         }
 
-        [data-tm-tool-dialog][data-tm-launcher]{
-            width:min(680px,calc(100vw - 32px))
+        [data-tm-tool-dialog][data-tm-launcher="tools"],
+        [data-tm-tool-dialog][data-tm-launcher="workflows"]{
+            width:min(800px,calc(100vw - 48px));
+            padding:var(--tm-ds-space5);border-radius:6px;
+            background:var(--tm-ds-neutral100)
         }
         [data-tm-tool-dialog][data-tm-launcher="auth"]{
             width:min(400px,calc(100vw - 32px))
         }
+        [data-tm-launcher]:not([data-tm-launcher="auth"]) .tm-ds-tool-title{
+            position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+            overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0
+        }
         [data-tm-launcher] .tm-ds-tool-title:focus{outline:none}
-        [data-tm-launcher] .tm-ds-tool-body{margin-top:var(--tm-ds-space5)}
+        [data-tm-launcher]:not([data-tm-launcher="auth"]) .tm-ds-tool-body{
+            margin-top:0;gap:14px
+        }
         [data-tm-launcher] .tm-ds-launcher-grid{
             display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
-            gap:var(--tm-ds-space6);align-items:start
+            gap:14px;align-items:start
         }
         [data-tm-launcher] .tm-ds-launcher-column{
-            display:flex;flex-direction:column;gap:var(--tm-ds-space5);min-width:0
+            display:flex;flex-direction:column;gap:14px;min-width:0
         }
         [data-tm-launcher] .tm-ds-launcher-section{
-            display:flex;flex-direction:column;gap:var(--tm-ds-space1);min-width:0
+            display:flex;flex-direction:column;gap:var(--tm-ds-space2);min-width:0;
+            padding:14px;border:1px solid var(--tm-ds-neutral150);border-radius:6px;
+            background:color-mix(in srgb,var(--tm-ds-neutral100) 50%,var(--tm-ds-neutral0))
         }
-        [data-tm-launcher] .tm-ds-launcher-section>.tm-ds-sigma{
-            margin:0 0 var(--tm-ds-space1);padding:0 var(--tm-ds-space2)
+        [data-tm-launcher] .tm-ds-launcher-group-title{
+            margin:0 0 2px;color:var(--tm-ds-neutral600);
+            font-size:12px;font-weight:var(--tm-ds-font-bold);
+            line-height:1.35;letter-spacing:.02em
         }
-        [data-tm-ds] .tm-ds-button.tm-ds-launcher-item{
-            width:100%;justify-content:flex-start;padding:0 var(--tm-ds-space2);
-            border-color:transparent;background:transparent;
-            font-size:var(--tm-ds-text-size);font-weight:var(--tm-ds-font-regular);
-            overflow-wrap:anywhere;text-align:left
+        [data-tm-ds] .tm-ds-button:is(.tm-ds-launcher-item,.tm-ds-launcher-stage){
+            width:100%;justify-content:flex-start;min-height:0;padding:12px 14px;
+            border:1px solid var(--tm-ds-neutral200);background:var(--tm-ds-neutral0);
+            color:var(--tm-ds-neutral1000);
+            font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+            font-size:13px;font-weight:var(--tm-ds-font-bold);line-height:1.35;
+            overflow-wrap:anywhere;text-align:left;
+            transition:background 120ms ease,border-color 120ms ease
         }
-        [data-tm-ds] .tm-ds-button.tm-ds-launcher-item:hover:not(:disabled){
-            background:var(--tm-ds-neutral100);border-color:var(--tm-ds-neutral200)
+        [data-tm-ds] .tm-ds-button:is(.tm-ds-launcher-item,.tm-ds-launcher-stage):hover:not(:disabled){
+            background:var(--tm-ds-neutral150);border-color:var(--tm-ds-neutral300)
         }
-        [data-tm-ds] .tm-ds-button.tm-ds-launcher-item:active:not(:disabled){
-            background:var(--tm-ds-neutral150)
+        [data-tm-ds] .tm-ds-button:is(.tm-ds-launcher-item,.tm-ds-launcher-stage):active:not(:disabled){
+            background:var(--tm-ds-neutral200)
         }
-        [data-tm-ds] .tm-ds-button.tm-ds-launcher-item:disabled{
-            color:var(--tm-ds-neutral600);background:transparent
+        [data-tm-ds] .tm-ds-button:is(.tm-ds-launcher-item,.tm-ds-launcher-stage):disabled{
+            opacity:.55;cursor:default
         }
         [data-tm-launcher] .tm-ds-launcher-workflow{
-            display:flex;flex-direction:column;gap:var(--tm-ds-space2);
-            padding:var(--tm-ds-space2);min-width:0
+            display:flex;flex-direction:column;gap:var(--tm-ds-space2);min-width:0
+        }
+        [data-tm-launcher] .tm-ds-launcher-workflow+.tm-ds-launcher-workflow{
+            margin-top:var(--tm-ds-space2)
         }
         [data-tm-launcher] .tm-ds-launcher-workflow>.tm-ds-text{
-            font-weight:var(--tm-ds-font-semibold);overflow-wrap:anywhere
+            font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+            font-size:13px;font-weight:var(--tm-ds-font-bold);overflow-wrap:anywhere
         }
         [data-tm-launcher] .tm-ds-launcher-stages{
             display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--tm-ds-space2)
         }
+        [data-tm-ds] .tm-ds-button.tm-ds-launcher-stage{justify-content:center}
         [data-tm-launcher] .tm-ds-launcher-description{
             margin:var(--tm-ds-space2) 0 0
         }

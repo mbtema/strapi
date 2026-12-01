@@ -16,7 +16,7 @@
     {
       "id": "launcher-runtime",
       "path": "features/launcher-runtime.js",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "enabled": true
     },
     {

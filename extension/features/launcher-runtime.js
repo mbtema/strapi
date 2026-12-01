@@ -197,13 +197,13 @@
 
   function section(column, title) {
     const node = add(column, 'section', '', 'tm-ds-launcher-section');
-    add(node, 'h3', title, 'tm-ds-sigma');
+    add(node, 'h3', title, 'tm-ds-launcher-group-title');
     return node;
   }
 
   function render(grid, options, entries, status, dialog) {
     const columns = options.root === 'tools'
-      ? [['catalog', 'extractor'], ['pusher', 'service']]
+      ? [['extractor', 'pusher', 'catalog'], ['service']]
       : options.groups.map(group => [group]);
     for (const groups of columns) {
       const column = add(grid, 'div', '', 'tm-ds-launcher-column');
