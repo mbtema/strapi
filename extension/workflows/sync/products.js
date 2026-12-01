@@ -152,6 +152,20 @@
     };
     window.productSyncReport = report;
     let fields, schemas;
+    class RelationAnomaly extends Error {
+      constructor(field, documentId, reason) {
+        super(reason);
+        this.field = field;
+        this.documentId = documentId;
+      }
+    }
+
+    async function readSnapshots(promises) {
+      const results = await Promise.allSettled(promises);
+      const failures = results.filter(item => item.status === 'rejected');
+      if (failures.length) throw (failures.find(item => !(item.reason instanceof RelationAnomaly)) || failures[0]).reason;
+      return results.map(item => item.value);
+    }
     const entryPath = (uid, id, locale, status = 'draft') =>
       '/content-manager/collection-types/' + uid + '/' + encodeURIComponent(id) +
       '?locale=' + locale + '&status=' + status;
@@ -237,10 +251,13 @@
         ensure(total === pagination.total && pageCount === pagination.pageCount,
           'Пагинация изменилась ' + field + '/' + id);
         for (const item of data.results) {
-          ensure(typeof item?.documentId === 'string' && item.documentId &&
-            Number.isSafeInteger(item.id) && item.id > 0 &&
-            (!item.locale || item.locale === locale) &&
-            !unique.has(item.documentId), 'Некорректная связь ' + field + '/' + id);
+          ensure(validDocumentId(item?.documentId) && Number.isSafeInteger(item.id) && item.id > 0,
+            'Некорректная связь ' + field + '/' + id + '/' + locale + '/' + status);
+          if (item.locale && item.locale !== locale)
+            throw new RelationAnomaly(field, item.documentId, 'Связь с другой локалью: ' + locale + '/' + status +
+              '/' + field + ' (id=' + item.id + ', locale=' + item.locale + ')');
+          if (unique.has(item.documentId))
+            throw new RelationAnomaly(field, item.documentId, 'Дубли связей: ' + locale + '/' + status + '/' + field);
           unique.add(item.documentId);
           result.push({ documentId: item.documentId, id: item.id, locale });
         }
@@ -455,7 +472,7 @@
         report.backup = backup;
         report.plan = saved.plan || {};
         report.pending = saved.pending;
-        const [ru, ruPublished, kk, kkPublished] = await Promise.all([
+        const [ru, ruPublished, kk, kkPublished] = await readSnapshots([
           snapshot('ru'), snapshot('ru', 'published'), snapshot('kk'), snapshot('kk', 'published')
         ]);
         const expected = { values: backup.ru.values, relations: backup.ru.relations };
@@ -475,7 +492,7 @@
         report.status = report.unpublishedRelations.length ? 'partial' : 'completed';
         return report;
       }
-      const [ru, kk] = await Promise.all([snapshot('ru'), snapshot('kk')]);
+      const [ru, kk] = await readSnapshots([snapshot('ru'), snapshot('kk')]);
       if (!ru || !kk) {
         report.skipped.push({ field: '$record', documentId: productId, reason: 'Нет одной из локалей' });
         report.status = 'partial';
@@ -503,7 +520,7 @@
         report.status = 'cancelled';
         return report;
       }
-      const [ruPub, kkPub, freshRU, freshKK] = await Promise.all([
+      const [ruPub, kkPub, freshRU, freshKK] = await readSnapshots([
         snapshot('ru', 'published'), snapshot('kk', 'published'), snapshot('ru'), snapshot('kk')
       ]);
       verify('RU перед записью', expected, content(freshRU));
@@ -517,7 +534,7 @@
       const affected = await captureTargets(currentPlan.delta);
       report.backup = { ru: fullContent(freshRU), kk: fullContent(freshKK),
         ruPublished: fullContent(ruPub), kkPublished: fullContent(kkPub), targets: affected };
-      const [lastRU, lastKK, lastRUPub, lastKKPub] = await Promise.all([
+      const [lastRU, lastKK, lastRUPub, lastKKPub] = await readSnapshots([
         snapshot('ru'), snapshot('kk'), snapshot('ru', 'published'), snapshot('kk', 'published')
       ]);
       verifyFull('RU перед Save', report.backup.ru, fullContent(lastRU));
@@ -540,7 +557,7 @@
         await verifyTargets('Save', affected);
         report.operations.push({ field: '$fields', connect: 0, disconnect: 0, fields: Object.keys(currentPlan.patch) });
       }
-      const [beforePublishRU, beforePublishKK] = await Promise.all([snapshot('ru'), snapshot('kk')]);
+      const [beforePublishRU, beforePublishKK] = await readSnapshots([snapshot('ru'), snapshot('kk')]);
       verify('RU перед Publish', expected, content(beforePublishRU));
       verify('KK перед Publish', { values: expected.values, relations: previous.relations }, content(beforePublishKK));
       verifyProtected('RU перед Publish', freshRU, beforePublishRU);
@@ -556,7 +573,7 @@
       report.pending = { stage: 'publish', documentId: productId, fields: Object.keys(report.plan) };
       journal('publish');
       await request('POST', path + '/actions/publish?locale=kk', payload);
-      const [afterRU, afterRUPub, afterKK, afterKKPub] = await Promise.all([
+      const [afterRU, afterRUPub, afterKK, afterKKPub] = await readSnapshots([
         snapshot('ru'), snapshot('ru', 'published'), snapshot('kk'), snapshot('kk', 'published')
       ]);
       verifyFull('RU Draft после Publish', report.backup.ru, fullContent(afterRU));
@@ -576,9 +593,17 @@
       report.pending = null;
       report.status = report.unpublishedRelations.length ? 'partial' : 'completed';
     } catch (error) {
-      report.status = 'stopped';
-      report.errors.push(error.message);
-      console.error(TAG, productId, error);
+      if (error instanceof RelationAnomaly && !recoveryOnly && !report.pending &&
+          !report.counters.PUT && !report.counters.POST && !report.integrityDiffs.length &&
+          !localStorage.getItem(JOURNAL_KEY)) {
+        report.status = 'partial';
+        report.skipped.push({ field: error.field, documentId: error.documentId, reason: error.message });
+        console.warn(TAG, productId, error.message);
+      } else {
+        report.status = 'stopped';
+        report.errors.push(error.message);
+        console.error(TAG, productId, error);
+      }
     } finally {
       report.finishedAt = new Date().toISOString();
       if (report.integrityDiffs.length || report.pending) {
