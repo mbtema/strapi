@@ -7,6 +7,6 @@
     title: 'Workflows Launcher',
     key: 'KeyW',
     groups: ['locale', 'sync'],
-    pathPattern: /^(?:locale|sync\/(?:config|syncer))\/[a-z][a-zA-Z0-9-]*\.js$/
+    pathPattern: /^(?:locale|sync(?:\/(?:config|syncer))?)\/[a-z][a-zA-Z0-9-]*\.js$/
   });
 })();

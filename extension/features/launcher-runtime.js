@@ -215,7 +215,9 @@
           items.forEach(item => toolButton(node, options, item, status, dialog));
           continue;
         }
-        const names = [...new Set(items.map(item => item.file.split('/').pop()))];
+        const standalone = items.filter(item => item.file.split('/').length === 2);
+        standalone.forEach(item => toolButton(node, options, item, status, dialog));
+        const names = [...new Set(items.filter(item => item.file.split('/').length === 3).map(item => item.file.split('/').pop()))];
         for (const name of names) {
           const row = add(node, 'div', '', 'tm-ds-launcher-workflow');
           add(row, 'div', name.replace(/\.js$/, ''), 'tm-ds-text');
