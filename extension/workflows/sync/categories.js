@@ -6,6 +6,13 @@
   const PRODUCT_UID = 'api::product.product';
   const BRAND_UID = 'api::brand.brand';
   const FIELDS = ['parent', 'categories', 'product', 'products', 'brand', 'top_brands'];
+  const CONTENT_FIELDS = ['active', 'custom', 'filters_app'];
+  const FILTER_TYPES = new Set([
+    'category-filters.boolean-filter-app',
+    'category-filters.dropdown-filter-app',
+    'category-filters.price-filter'
+  ]);
+  const FILTER_COMPONENTS = new Set([...FILTER_TYPES, 'common.common-price']);
   const TARGET_UID = {
     parent: UID,
     categories: UID,
@@ -29,6 +36,80 @@
   window[RUN_KEY] = true;
   delete window.categoryRelationsStop;
 
+  function sameContent(a, b) {
+    const canonical = value => JSON.stringify(value, (_, current) =>
+      current && typeof current === 'object' && !Array.isArray(current)
+        ? Object.fromEntries(Object.keys(current).sort().map(key => [key, current[key]]))
+        : current);
+    return canonical(a) === canonical(b);
+  }
+
+  function contentSchema(schema, components) {
+    const attrs = schema?.attributes;
+    if (attrs?.active?.type !== 'boolean' || attrs?.custom?.type !== 'boolean' ||
+        attrs?.filters_app?.type !== 'dynamiczone' ||
+        !Array.isArray(attrs.filters_app.components) ||
+        ![...FILTER_TYPES].every(uid => attrs.filters_app.components.includes(uid)) ||
+        ![...FILTER_COMPONENTS].every(uid => components.get(uid)?.attributes))
+      throw Error('Изменилась схема синхронизируемых полей Category');
+  }
+
+  function contentOf(row, components) {
+    function need(condition, message) {
+      if (!condition) throw Error(message);
+    }
+
+    function component(uid, raw, path) {
+      need(FILTER_COMPONENTS.has(uid), 'Неподдерживаемый компонент ' + uid + ': ' + path);
+      need(raw && typeof raw === 'object' && !Array.isArray(raw), 'Некорректный компонент ' + path);
+      const schema = components.get(uid);
+      need(schema?.attributes, 'Нет схемы компонента ' + uid);
+      const result = {};
+      for (const [key, def] of Object.entries(schema.attributes)) {
+        if (key === 'id') continue;
+        const value = raw[key], label = path + '.' + key;
+        need(value !== undefined, 'Нет поля ' + label);
+        if (def.type === 'component') {
+          need(FILTER_COMPONENTS.has(def.component), 'Неподдерживаемый компонент ' + label);
+          if (value === null) result[key] = null;
+          else if (def.repeatable) {
+            need(Array.isArray(value), 'Некорректный массив ' + label);
+            result[key] = value.map((item, index) => component(def.component, item, label + '[' + index + ']'));
+          } else result[key] = component(def.component, value, label);
+          continue;
+        }
+        need(['string', 'enumeration', 'integer', 'boolean'].includes(def.type),
+          'Неподдерживаемый тип поля ' + label + ': ' + def.type);
+        need(value === null ? !def.required :
+          def.type === 'boolean' ? typeof value === 'boolean' :
+          def.type === 'integer' ? Number.isSafeInteger(value) :
+          def.type === 'enumeration' ? typeof value === 'string' && def.enum?.includes(value) :
+          typeof value === 'string', 'Некорректное значение ' + label);
+        result[key] = value;
+      }
+      return result;
+    }
+
+    const result = {};
+    for (const name of ['active', 'custom']) {
+      need(row[name] === null || typeof row[name] === 'boolean', 'Некорректное значение ' + name);
+      result[name] = row[name];
+    }
+    need(Array.isArray(row.filters_app), 'Некорректная Dynamic Zone filters_app');
+    result.filters_app = row.filters_app.map((item, index) => {
+      const uid = item?.__component;
+      need(FILTER_TYPES.has(uid), 'Неподдерживаемый компонент filters_app: ' + uid);
+      return { __component: uid, ...component(uid, item, 'filters_app[' + index + ']') };
+    });
+    return result;
+  }
+
+  function contentDelta(ru, kk, components) {
+    const source = contentOf(ru, components), target = contentOf(kk, components);
+    return Object.fromEntries(CONTENT_FIELDS.filter(name => !sameContent(source[name], target[name]))
+      .map(name => [name, source[name]]));
+  }
+
   async function normalize(categoryId, bulk = false) {
     const report = {
       categoryId,
@@ -38,6 +119,7 @@
       plan: {},
       skipped: [],
       operations: [],
+      updatedFields: [],
       published: [],
       errors: [],
       integrityDiffs: [],
@@ -320,6 +402,7 @@
       for (const part of parts.data) components.set(part.uid, part);
       categorySchema = schemas.get(UID);
       ensure(categorySchema?.attributes, 'Нет схемы Category');
+      contentSchema(categorySchema, components);
       const expected = {
         parent: ['manyToOne', 'inversedBy', 'categories'],
         categories: ['oneToMany', 'mappedBy', 'parent'],
@@ -465,8 +548,8 @@
       }
     }
 
-    function expectedPublishedFields(before, after) {
-      const expected = { ...before['kk/draft'].fields };
+    function expectedPublishedFields(before, after, content) {
+      const expected = { ...before['kk/draft'].fields, ...content };
       const actual = after['kk/published']?.fields;
       const previousKey = before['kk/published']?.fields.key;
       const ruKey = before['ru/published']?.fields.key;
@@ -500,7 +583,7 @@
       }
     }
 
-    async function publishCategory(root, desired, delta, affected) {
+    async function publishCategory(root, desired, delta, affected, content) {
       stopCheck();
       const before = await snapshot(UID, categoryId, FIELDS);
       for (const locale of ['ru', 'kk']) {
@@ -510,18 +593,18 @@
           'Category изменилась после расчёта плана: ' + locale);
       }
       const kk = before['kk/draft'];
-      const payload = { ...publishPayload(kk.row), ...delta };
+      const payload = { ...publishPayload(kk.row), ...delta, ...content };
       const path = '/content-manager/collection-types/' + UID + '/' +
         encodeURIComponent(categoryId) + '/actions/publish?locale=kk';
-      report.pending = { stage: 'publish', uid: UID, id: categoryId, expected: desired };
+      report.pending = { stage: 'publish', uid: UID, id: categoryId, expected: desired, content };
       await request('POST', path, payload);
       const after = await snapshot(UID, categoryId, FIELDS);
       checkIntegrity('Publish draft', UID, categoryId, FIELDS,
         before['ru/draft'].fields, after['ru/draft']?.fields ?? null,
-        kk.fields, after['kk/draft']?.fields ?? null);
+        { ...kk.fields, ...content }, after['kk/draft']?.fields ?? null);
       checkIntegrity('Publish published', UID, categoryId, FIELDS,
         before['ru/published']?.fields ?? null, after['ru/published']?.fields ?? null,
-        expectedPublishedFields(before, after), after['kk/published']?.fields ?? null);
+        expectedPublishedFields(before, after, content), after['kk/published']?.fields ?? null);
       ensure(after['kk/published']?.row.publishedAt &&
         after['kk/published'].row.publishedAt !== before['kk/published']?.row.publishedAt,
         'Не удалось подтвердить новую KK Published версию');
@@ -549,6 +632,7 @@
             connect: connect.length, disconnect: disconnect.length, verified: true
           });
       }
+      report.updatedFields = Object.keys(content);
       report.published.push({ uid: UID, documentId: categoryId });
       report.pending = null;
       console.log(TAG, 'Опубликована и проверена KK Category', categoryId,
@@ -583,6 +667,7 @@
       stopCheck();
       await schemaCheck();
       const root = await rootSnapshot();
+      const content = contentDelta(root.ru, root.kk, components);
 
       const desired = {};
       for (const field of FIELDS) {
@@ -618,7 +703,7 @@
       if (report.skipped.length) console.table(report.skipped);
 
       const changes = Object.values(report.plan)
-        .reduce((total, item) => total + item.add + item.disconnect, 0);
+        .reduce((total, item) => total + item.add + item.disconnect, 0) + Object.keys(content).length;
       const existingPublication = await detail(UID, categoryId, 'kk', 'published', true);
       if (!changes && existingPublication && root.kk.status !== 'modified') {
         report.status = report.skipped.length ? 'partial' : 'completed';
@@ -629,14 +714,15 @@
         ', удалить лишних: ' +
         Object.values(report.plan).reduce((n, v) => n + v.disconnect, 0) +
         '\nПропустить без KK: ' + report.skipped.length +
-        '\nИзменятся только связи через KK Category, без отдельных записей Product и Brand.' +
+        '\nПоля: ' + (Object.keys(content).join(', ') || 'нет изменений') +
+        '\nИзменится только KK Category, без отдельной публикации Product и Brand.' +
         '\nОпубликовать KK Category?'
       )) {
         report.status = 'cancelled';
       } else {
         const { delta, affected } = await prepareChanges(root, desired);
         await captureTargets(affected);
-        await publishCategory(root, desired, delta, affected);
+        await publishCategory(root, desired, delta, affected, content);
         report.status = report.skipped.length ? 'partial' : 'completed';
       }
     } catch (error) {
@@ -665,6 +751,7 @@
     return {
       documentId: report.categoryId, status: report.status,
       ...totals, skipped: report.skipped.length, published: report.published.length,
+      updatedFields: report.updatedFields.join(', '),
       comment: [
         ...report.errors,
         ...report.ignoredIntegrityDiffs.flatMap(item => item.differences.map(diff =>
@@ -673,12 +760,12 @@
         ...(report.unpublishedRelations.length ? ['Связи с неопубликованными KK записями: ' + report.unpublishedRelations.length] : []),
         ...report.skipped.map(item => item.field + '/' + item.documentId + ': ' + item.reason),
         ...(report.pending ? ['Неподтверждённая операция: ' + JSON.stringify(report.pending)] : [])
-      ].join(' | ') || (totals.added || totals.removed ? 'Связи обновлены' : 'Изменений связей нет')
+      ].join(' | ') || (totals.added || totals.removed || report.updatedFields.length ? 'Данные обновлены' : 'Изменений нет')
     };
   }
 
   function downloadResults(batch) {
-    const columns = ['documentId', 'status', 'added', 'removed', 'skipped', 'published', 'comment'];
+    const columns = ['documentId', 'status', 'added', 'removed', 'skipped', 'published', 'comment', 'updatedFields'];
     const cell = value => {
       let text = String(value ?? '');
       if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
@@ -742,6 +829,7 @@
   }
 
   async function scanCategories(render, report) {
+    let components;
     function ensure(value, message) {
       if (!value) throw Error(message);
     }
@@ -854,7 +942,10 @@
       const [ru, kk] = await Promise.all([detail(id, 'ru'), detail(id, 'kk')]);
       if (!kk) return { blocked: 'Отсутствует KK Category' };
       if (ru.products.count > 0) return { blocked: 'RU products не пусто' };
-      const changes = {};
+      let content;
+      try { content = contentDelta(ru, kk, components); }
+      catch (error) { return { blocked: error.message }; }
+      const changes = Object.fromEntries(Object.keys(content).map(name => [name, { kind: 'content' }]));
       for (const field of FIELDS) {
         guard();
         const [source, target] = await Promise.all([
@@ -887,6 +978,12 @@
     }
 
 
+    const [types, parts] = await Promise.all([
+      get('/content-manager/content-types'), get('/content-manager/components')
+    ]);
+    ensure(Array.isArray(types?.data) && Array.isArray(parts?.data), 'Не удалось прочитать схемы CMS');
+    components = new Map(parts.data.map(part => [part.uid, part]));
+    contentSchema(types.data.find(type => type.uid === UID), components);
     await scan(render);
     return report;
   }
@@ -904,7 +1001,8 @@
       ...report.differences.map(item => ({
         documentId: item.documentId, status: 'difference',
         reason: Object.entries(item.fields).map(([field, delta]) =>
-          field + ': +' + delta.connect.length + ' / -' + delta.disconnect.length).join(' | ')
+          delta.kind === 'content' ? field + ': обновить' :
+            field + ': +' + delta.connect.length + ' / -' + delta.disconnect.length).join(' | ')
       })),
       ...report.blocked.map(item => ({ ...item, status: 'blocked' }))
     ];
@@ -951,7 +1049,7 @@
   async function runScan(report, label) {
     try {
       await scanCategories((phase, id, reading) => {
-        render(label + ' · ' + (reading ? 'Чтение RU' : 'Проверка связей'),
+        render(label + ' · ' + (reading ? 'Чтение RU' : 'Проверка данных'),
           reading ? reading.loaded : report.checked,
           reading ? reading.total : report.total,
           'Расхождения: ' + report.differences.length + ' · Исключения: ' + report.blocked.length);
@@ -1025,7 +1123,7 @@
       workflow.status = workflow.config.blocked.length ? 'partial' : 'completed';
     } else if (!confirm('Найдено категорий с расхождениями: ' + ids.length +
         '\nИсключения: ' + workflow.config.blocked.length +
-        '\nСинхронизировать связи RU → KK и опубликовать только KK Category?')) {
+        '\nСинхронизировать связи, active, custom и filters_app RU → KK и опубликовать только KK Category?')) {
       workflow.status = 'cancelled';
     } else {
       workflow.stage = 'sync';
