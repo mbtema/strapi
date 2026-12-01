@@ -36,6 +36,8 @@ UI/UX разделён на `collection` (конкретные карточки)
 | [`config/attribute.js`](./extension/tools/config/attribute.js) | GET-only сравнение бизнес-полей и связей Attribute RU/KK Draft, кроме `price`; CSV кандидатов и отдельный CSV заблокированных записей. |
 | [`syncer/categoryRelations.js`](./extension/tools/syncer/categoryRelations.js) | Синхронизирует связи Category RU → KK по текущей карточке или CSV/Google Sheets; публикует только KK Category с relation delta, проверяет целостность и экспортирует результат. |
 | [`syncer/attribute.js`](./extension/tools/syncer/attribute.js) | Синхронизирует поля и связи Attribute RU → KK по карточке или CSV/Google Sheets: частичный Save, Publish, контроль целостности, резервный снимок и CSV; изменения цены — предупреждения. |
+| [`locale/product.js`](./extension/tools/locale/product.js) | Нормализует KK-локали Product: автоматический аудит RU/KK, нативное создание отсутствующих локалей и публикация Draft, проверка целостности, журнал и CSV. |
+| [`locale/attribute.js`](./extension/tools/locale/attribute.js) | Нормализует KK-локали Attribute: создание и публикация, проверка самой записи и опубликованных зависимостей, адаптивное чтение, checkpoint и отчёты. |
 | [`service/dom.js`](./extension/tools/service/dom.js) | Снимок DOM текущей страницы в буфер обмена, с fallback на стандартное копирование. |
 | [`service/layout.js`](./extension/tools/service/layout.js) | Сопоставляет порядок полей Product/Attribute в UI с `layouts.edit`; dry-run, подтверждённая запись configuration и GET-проверка. |
 | [`service/network.js`](./extension/tools/service/network.js) | Перехватывает same-origin `fetch`/XHR между Start и Stop; собирает диагностический JSON запросов и ответов. |
@@ -43,7 +45,7 @@ UI/UX разделён на `collection` (конкретные карточки)
 
 ## Локализация RU → KK
 
-Промпты перевода — [`promts/translator/`](./promts/translator). Рабочие контракты и исторические эксперименты по локализации данных сохранены в [`promts/project/context.md`](./promts/project/context.md). Удалённые скрипты `locale/` не входят в активный каталог.
+Рабочие инструменты: `extension/tools/locale/` создаёт и публикует KK-локали без копирования связей; `config/` выявляет расхождения существующих записей; `syncer/` синхронизирует согласованные поля и связи RU → KK. Published/Modified KK не обрабатываются инструментами Locale. Промпты перевода — [`promts/translator/`](./promts/translator). Подробные контракты и исторические эксперименты — [`promts/project/context.md`](./promts/project/context.md). Прежние скрипты корневой папки `locale/` удалены и не входят в активный runtime.
 
 ## Миграция Bitrix ↔ Strapi
 
