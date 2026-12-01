@@ -693,7 +693,14 @@
 
   async function scanProducts(render, report) {
     let fields = [];
-    const CONCURRENCY = 5;
+    const CONCURRENCY = 10;
+    const PAGE_CONCURRENCY = 10;
+    const MIN_GET = 2, MAX_GET = 20;
+    let limit = 10, active = 0, stable = 0, slow = 0, cooldown = 0, timer = null, failure = null;
+    const queue = [];
+    report.performance = { initialLimit: limit, currentLimit: limit, peakLimit: limit, peakActive: 0, retries: 0, reductions: 0, increases: 0, elapsedMs: 0 };
+    const started = Date.now();
+    const listing = { ru: { loaded: 0, total: 0 }, kk: { loaded: 0, total: 0 } };
     report.relationAnomalies = [];
     report.relationBlocked = 0;
 
@@ -703,6 +710,7 @@
     }
 
     function guard() {
+      if (failure) throw failure;
       if (window.productSyncStop === true) throw Error('Остановлено пользователем');
     }
 
@@ -713,15 +721,114 @@
       return value.trim().replace(/^Bearer\s+/i, '');
     }
 
-    async function get(path) {
+    function pump() {
+      if (failure || window.productSyncStop === true) {
+        if (timer !== null) { clearTimeout(timer); timer = null; }
+        const error = failure || Error('Остановлено пользователем');
+        while (queue.length) queue.shift().reject(error);
+        return;
+      }
+      if (!queue.length) return;
+      if (Date.now() < cooldown) {
+        if (timer === null) timer = setTimeout(() => { timer = null; pump(); }, Math.max(1, cooldown - Date.now()));
+        return;
+      }
+      while (active < limit && queue.length) {
+        active++;
+        report.performance.peakActive = Math.max(report.performance.peakActive, active);
+        queue.shift().resolve();
+      }
+    }
+
+    function acquire() {
       guard();
-      report.requests++;
-      const response = await fetch(path, {
-        method: 'GET', cache: 'no-store', credentials: 'include',
-        headers: { Authorization: 'Bearer ' + token(), Accept: 'application/json' }
+      return new Promise((resolve, reject) => {
+        queue.push({ resolve, reject });
+        pump();
       });
-      ensure(response.ok, 'HTTP ' + response.status + ': ' + path);
-      return response.json();
+    }
+
+    function changeLimit(next) {
+      if (next === limit) return;
+      report.performance[next < limit ? 'reductions' : 'increases']++;
+      limit = next;
+      report.performance.currentLimit = limit;
+      report.performance.peakLimit = Math.max(report.performance.peakLimit, limit);
+    }
+
+    function reduce(delay) {
+      stable = slow = 0;
+      changeLimit(Math.max(MIN_GET, Math.floor(limit / 2)));
+      cooldown = Math.max(cooldown, Date.now() + delay);
+    }
+
+    function success(elapsed) {
+      if (Date.now() < cooldown) return;
+      if (elapsed > 2500) {
+        stable = 0;
+        if (++slow >= 6) reduce(500);
+      } else {
+        slow = 0;
+        if (elapsed <= 1500) {
+          if (++stable >= 20) {
+            changeLimit(Math.min(MAX_GET, limit + 2));
+            stable = 0;
+          }
+        } else stable = 0;
+      }
+    }
+
+    async function get(path) {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await acquire();
+        let retry = false;
+        try {
+          guard();
+          report.requests++;
+          const begin = Date.now();
+          let response;
+          try {
+            response = await fetch(path, {
+              method: 'GET', cache: 'no-store', credentials: 'include',
+              headers: { Authorization: 'Bearer ' + token(), Accept: 'application/json' }
+            });
+          } catch (error) {
+            if (attempt === 3) throw error;
+            reduce(attempt * 600);
+            retry = true;
+          }
+          if (response) {
+            if (response.ok) {
+              const data = await response.json();
+              success(Date.now() - begin);
+              return data;
+            }
+            if (attempt < 3 && [408, 429, 500, 502, 503, 504].includes(response.status)) {
+              reduce(attempt * 600);
+              retry = true;
+            } else throw Error('HTTP ' + response.status + ': ' + path);
+          }
+        } finally {
+          active--;
+          pump();
+        }
+        ensure(retry, 'Не удалось выполнить GET: ' + path);
+        report.performance.retries++;
+        guard();
+      }
+    }
+
+    async function settled(promises) {
+      const results = await Promise.allSettled(promises);
+      const rejected = results.filter(item => item.status === 'rejected');
+      if (rejected.length) throw (rejected.find(item => !(item.reason instanceof RelationAnomaly)) || rejected[0]).reason;
+      return results.map(item => item.value);
+    }
+
+    function fail(error) {
+      failure ||= error;
+      pump();
+      return failure;
     }
 
     function own(value, key) {
@@ -737,18 +844,21 @@
       return typeof value === 'string' && /^[a-z0-9]+$/i.test(value);
     }
 
-    async function readPages(path, params, validate, expectedCount = null, onPage = () => {}) {
+    async function readPages(path, params, validate, expectedCount = null, onPage = () => {}, parallel = false) {
       const rows = [], seen = new Set();
       let total = null, pageCount = null;
-      for (let page = 1; page <= 10000; page++) {
+      async function load(page) {
+        guard();
         const qs = new URLSearchParams({
           ...params, page: String(page), pageSize: String(PAGE_SIZE)
         });
-        const data = await get(path + '?' + qs);
+        return get(path + '?' + qs);
+      }
+      function append(data, page) {
         const p = data?.pagination;
         ensure(Array.isArray(data?.results) &&
           Number.isSafeInteger(p?.total) && p.total >= 0 &&
-          Number.isSafeInteger(p?.pageCount) && p.pageCount >= 0 &&
+          Number.isSafeInteger(p?.pageCount) && p.pageCount >= 0 && p.pageCount <= 10000 &&
           Number(p.page) === page, 'Неверная пагинация: ' + path);
         if (total === null) {
           total = p.total;
@@ -767,8 +877,17 @@
           rows.push(row);
         }
         onPage(rows.length, total);
-        if (page >= pageCount) break;
-        ensure(page < 10000, 'Превышен лимит страниц: ' + path);
+      }
+      append(await load(1), 1);
+      if (parallel) {
+        for (let page = 2; page <= pageCount; page += PAGE_CONCURRENCY) {
+          guard();
+          const count = Math.min(PAGE_CONCURRENCY, pageCount - page + 1);
+          const batch = await settled(Array.from({ length: count }, (_, i) => load(page + i)));
+          for (let i = 0; i < count; i++) append(batch[i], page + i);
+        }
+      } else {
+        for (let page = 2; page <= pageCount; page++) append(await load(page), page);
       }
       ensure(rows.length === total && (expectedCount === null || expectedCount === total),
         'Неполный набор данных: ' + path);
@@ -863,8 +982,13 @@
         return parseRecord(row);
       }, null, (loaded, total) => {
         report[locale + 'Total'] = loaded;
-        render('Чтение ' + locale.toUpperCase() + ': ' + loaded + '/' + total, '', { loaded, total });
-      });
+        listing[locale] = { loaded, total };
+        render('Чтение RU / KK', '', {
+          loaded: listing.ru.loaded + listing.kk.loaded,
+          total: listing.ru.total + listing.kk.total,
+          detail: 'RU: ' + listing.ru.loaded + '/' + listing.ru.total + ' · KK: ' + listing.kk.loaded + '/' + listing.kk.total
+        });
+      }, true);
     }
 
     async function fillMissing(row, locale) {
@@ -922,14 +1046,12 @@
     }
 
     async function inspect(ru, kk) {
-      await fillMissing(ru, 'ru');
-      await fillMissing(kk, 'kk');
+      await settled([fillMissing(ru, 'ru'), fillMissing(kk, 'kk')]);
       const changes = Object.create(null);
       for (const [field, def] of fields) {
         guard();
         if (def.type === 'relation') {
-          const source = await links(ru, field, 'ru', def);
-          const target = await links(kk, field, 'kk', def);
+          const [source, target] = await settled([links(ru, field, 'ru', def), links(kk, field, 'kk', def)]);
           const delta = diff(source, target);
           if (delta.connect.length || delta.disconnect.length) changes[field] = delta;
         } else {
@@ -947,8 +1069,8 @@
     async function scan(render) {
       render('Чтение схемы Product');
       await readSchema();
-      const ru = await listProducts('ru', render);
-      const kk = await listProducts('kk', render);
+      const [ru, kk] = await settled(['ru', 'kk'].map(locale =>
+        listProducts(locale, render).catch(error => { throw fail(error); })));
       const kkById = new Map(kk.map(row => [row.documentId, row]));
       const ruIds = new Set(ru.map(row => row.documentId));
       const pairs = [];
@@ -969,7 +1091,7 @@
       report.total = pairs.length;
       report.pairs = pairs.length;
       render('Сравнение RU / KK');
-      let cursor = 0, failure = null;
+      let cursor = 0;
       async function worker() {
         try {
           while (!failure && cursor < pairs.length) {
@@ -999,7 +1121,7 @@
             render('Сравнение RU / KK', source.documentId);
           }
         } catch (error) {
-          failure ||= error;
+          fail(error);
         }
       }
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pairs.length) }, worker));
@@ -1013,8 +1135,13 @@
       report.blocked.sort((a, b) => a.documentId.localeCompare(b.documentId));
       report.status = 'completed';
     }
-    await scan(render);
-    return report;
+    try {
+      await scan(render);
+      return report;
+    } finally {
+      report.performance.elapsedMs = Date.now() - started;
+      if (timer !== null) clearTimeout(timer);
+    }
   }
 
   function exportScan(report, name) {
@@ -1067,11 +1194,19 @@
 
   async function runScan(report, label) {
     try {
+      let lastUpdate = -Infinity, lastPhase = '';
       await scanProducts((phase, id, reading) => {
-        render(label + ' · ' + (reading ? phase.split(':')[0] : phase),
-          reading ? reading.loaded : report.checked,
-          reading ? reading.total : report.total,
-          'Расхождения: ' + report.differences.length + ' · Исключения: ' + report.blocked.length);
+        const done = reading ? reading.loaded : report.checked;
+        const total = reading ? reading.total : report.total;
+        const now = performance.now();
+        if (phase === lastPhase && done !== total && now - lastUpdate < 150) return;
+        lastUpdate = now;
+        lastPhase = phase;
+        const stats = report.performance;
+        render(label + ' · ' + phase, done, total,
+          (reading?.detail ? reading.detail + '\n' : '') +
+          'Расхождения: ' + report.differences.length + ' · Исключения: ' + report.blocked.length +
+          (stats ? '\nGET: ' + report.requests + ' · Лимит: ' + stats.currentLimit + ' · Повторы: ' + stats.retries : ''));
       }, report);
       console.log(TAG, label, report);
     } catch (error) {
