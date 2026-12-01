@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "workflows": [
+    {
+      "file": "sync/config/categoryRelations.js",
+      "group": "sync"
+    },
+    {
+      "file": "sync/config/attribute.js",
+      "group": "sync"
+    },
+    {
+      "file": "sync/syncer/categoryRelations.js",
+      "group": "sync"
+    },
+    {
+      "file": "sync/syncer/attribute.js",
+      "group": "sync"
+    },
+    {
+      "file": "locale/product.js",
+      "group": "locale"
+    },
+    {
+      "file": "locale/attribute.js",
+      "group": "locale"
+    }
+  ]
+}

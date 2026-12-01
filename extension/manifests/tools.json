@@ -2,14 +2,6 @@
   "schemaVersion": 1,
   "tools": [
     {
-      "file": "config/categoryRelations.js",
-      "group": "config"
-    },
-    {
-      "file": "config/attribute.js",
-      "group": "config"
-    },
-    {
       "file": "extractor/brandActiveProducts.js",
       "group": "extractor"
     },
@@ -20,14 +12,6 @@
     {
       "file": "pusher/brandProductsDeactivate.js",
       "group": "pusher"
-    },
-    {
-      "file": "syncer/categoryRelations.js",
-      "group": "syncer"
-    },
-    {
-      "file": "syncer/attribute.js",
-      "group": "syncer"
     },
     {
       "file": "catalog/groupForward.js",
@@ -52,14 +36,6 @@
     {
       "file": "service/styles.js",
       "group": "service"
-    },
-    {
-      "file": "locale/product.js",
-      "group": "locale"
-    },
-    {
-      "file": "locale/attribute.js",
-      "group": "locale"
     }
   ]
 }

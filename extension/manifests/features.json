@@ -8,9 +8,27 @@
       "enabled": true
     },
     {
+      "id": "launcher-auth",
+      "path": "features/launcher-auth.js",
+      "version": "1.0.0",
+      "enabled": true
+    },
+    {
+      "id": "launcher-runtime",
+      "path": "features/launcher-runtime.js",
+      "version": "1.0.0",
+      "enabled": true
+    },
+    {
       "id": "tools-launcher",
       "path": "features/tools-launcher.js",
-      "version": "1.17.3",
+      "version": "1.18.0",
+      "enabled": true
+    },
+    {
+      "id": "workflows-launcher",
+      "path": "features/workflows-launcher.js",
+      "version": "1.0.0",
       "enabled": true
     }
   ]
