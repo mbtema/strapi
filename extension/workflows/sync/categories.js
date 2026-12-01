@@ -945,7 +945,10 @@
       let content;
       try { content = contentDelta(ru, kk, components); }
       catch (error) { return { blocked: error.message }; }
-      const changes = Object.fromEntries(Object.keys(content).map(name => [name, { kind: 'content' }]));
+      const current = contentOf(kk, components);
+      const changes = Object.fromEntries(Object.keys(content).map(name => [name, {
+        kind: 'content', before: current[name], after: content[name]
+      }]));
       for (const field of FIELDS) {
         guard();
         const [source, target] = await Promise.all([
@@ -995,14 +998,16 @@
     };
   }
 
-  function exportAudit(report, name) {
+  function exportAudit(report, name, config = false) {
     const columns = ['documentId', 'status', 'reason'];
+    if (config) columns.push('fields');
     const rows = [
       ...report.differences.map(item => ({
         documentId: item.documentId, status: 'difference',
         reason: Object.entries(item.fields).map(([field, delta]) =>
           delta.kind === 'content' ? field + ': обновить' :
-            field + ': +' + delta.connect.length + ' / -' + delta.disconnect.length).join(' | ')
+            field + ': +' + delta.connect.length + ' / -' + delta.disconnect.length).join(' | '),
+        fields: JSON.stringify(item.fields)
       })),
       ...report.blocked.map(item => ({ ...item, status: 'blocked' }))
     ];
@@ -1030,7 +1035,7 @@
   window.categoryRelationsWorkflowReport = workflow;
   window.categoryRelationsConfigReport = workflow.config;
   window.categoryRelationsBatchReport = null;
-  let ui, stop, save, auditSave;
+  let ui, stop, save, auditSave, configSave, ready;
   let lastLog = -Infinity, lastPhase = '';
 
   function render(phase, done, total, detail = '') {
@@ -1092,6 +1097,36 @@
     render(labels[workflow.status] || 'Итог', checked.checked, checked.total, detail);
   }
 
+  function saveConfig() {
+    exportAudit(workflow.config, 'category-relations-config.csv', true);
+  }
+
+  function waitForReady() {
+    workflow.stage = 'confirmation';
+    const config = workflow.config;
+    const stopAction = stop.onclick;
+    render('Конфиг готов', config.checked, config.total,
+      'К синхронизации: ' + config.differences.length +
+      ' · Исключения: ' + config.blocked.length +
+      '\nПросмотрите скачанный CSV и нажмите «Готово».');
+    stop.textContent = 'Отмена';
+    ready.hidden = false;
+    return new Promise(resolve => {
+      const finish = confirmed => {
+        ready.hidden = true;
+        ready.onclick = null;
+        stop.onclick = stopAction;
+        stop.textContent = 'Остановить';
+        ui.dialog.removeEventListener('cancel', cancel);
+        resolve(confirmed);
+      };
+      const cancel = () => finish(false);
+      ready.onclick = () => finish(true);
+      stop.onclick = cancel;
+      ui.dialog.addEventListener('cancel', cancel);
+    });
+  }
+
   function auditReport() {
     return workflow.audit?.status === 'completed' ? workflow.audit : workflow.config;
   }
@@ -1104,6 +1139,11 @@
   try {
     ui = designSystem.createToolStatus('sync/categories.js');
     stop = ui.button('Остановить');
+    configSave = ui.button('Скачать конфиг');
+    ready = ui.button('Готово');
+    ready.classList.add('tm-ds-button-primary');
+    configSave.hidden = ready.hidden = true;
+    configSave.onclick = saveConfig;
     save = ui.button('Скачать отчёт CSV');
     auditSave = ui.button('Скачать исключения');
     save.hidden = auditSave.hidden = true;
@@ -1116,14 +1156,14 @@
     auditSave.onclick = saveAudit;
     ui.open();
     await runScan(workflow.config, 'Конфигурация');
+    configSave.hidden = false;
+    saveConfig();
     const ids = workflow.config.differences.map(item => item.documentId);
     if (window.categoryRelationsStop === true) {
       workflow.status = 'stopped';
     } else if (!ids.length) {
       workflow.status = workflow.config.blocked.length ? 'partial' : 'completed';
-    } else if (!confirm('Найдено категорий с расхождениями: ' + ids.length +
-        '\nИсключения: ' + workflow.config.blocked.length +
-        '\nСинхронизировать связи, active, custom и filters_app RU → KK и опубликовать только KK Category?')) {
+    } else if (!await waitForReady()) {
       workflow.status = 'cancelled';
     } else {
       workflow.stage = 'sync';
@@ -1150,7 +1190,9 @@
         finishSummary();
         save.hidden = !workflow.batch;
         const report = auditReport();
-        auditSave.hidden = report.status !== 'completed' || (!report.differences.length && !report.blocked.length);
+        if (ready) ready.hidden = true;
+        auditSave.hidden = report !== workflow.audit || report.status !== 'completed' ||
+          (!report.differences.length && !report.blocked.length);
         if (!auditSave.hidden) {
           try { saveAudit(); }
           catch (error) { console.error(TAG, 'Ошибка экспорта аудита:', error.message); }
