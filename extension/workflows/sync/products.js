@@ -1019,8 +1019,12 @@
       try {
         ids = await readPages('/content-manager/relations/' + UID + '/' +
         encodeURIComponent(row.documentId) + '/' + field, { locale, status: 'draft' }, item => {
-        ensure(Number.isSafeInteger(item?.id) && item.id > 0 &&
-          (!item.locale || item.locale === locale) && validDocumentId(item.documentId), 'Неверная relation: ' + row.documentId + '/' + field);
+          ensure(Number.isSafeInteger(item?.id) && item.id > 0 && validDocumentId(item.documentId),
+            'Неверная relation: ' + row.documentId + '/' + field);
+          if (item.locale && item.locale !== locale) {
+            throw new RelationAnomaly('Связь с другой локалью: ' + locale + '/' + field + '/' +
+              item.documentId + ' (id=' + item.id + ', locale=' + item.locale + ')');
+          }
           if (seen.has(item.documentId)) throw new RelationAnomaly('Дубли в relation API: ' + locale + '/' + field + '/' + item.documentId);
           seen.add(item.documentId);
           return item.documentId;
