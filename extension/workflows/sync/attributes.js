@@ -10,7 +10,7 @@
     'id', 'documentId', 'locale', 'status', 'createdAt', 'updatedAt',
     'publishedAt', 'createdBy', 'updatedBy', 'localizations', '__pivot'
   ]);
-  const EXCLUDED = new Set(['price']);
+  const EXCLUDED = new Set(['price', 'label_sales', 'isInStock', 'key']);
   const SCALARS = new Set([
     'string', 'text', 'richtext', 'email', 'enumeration', 'json', 'blocks',
     'integer', 'biginteger', 'float', 'decimal', 'boolean', 'date',
@@ -292,15 +292,16 @@
         after: actual === undefined ? { missing: true } : actual }];
     }
 
-    function verify(stage, expected, actual, priceField = null) {
+    function verify(stage, expected, actual, protectedPrefix = null) {
       const changes = differences(expected, actual);
-      const warnings = changes.filter(item => item.field === priceField &&
+      const warnings = changes.filter(item => protectedPrefix !== null &&
+        [...EXCLUDED].some(name => item.field === protectedPrefix + name) &&
         item.before !== undefined && item.after !== undefined &&
         !(item.before && typeof item.before === 'object') &&
         !(item.after && typeof item.after === 'object'));
       if (warnings.length) {
         report.ignoredIntegrityDiffs.push({ stage, differences: warnings });
-        console.warn(TAG, 'Изменение цены внешним механизмом возможно:', stage, warnings);
+        console.warn(TAG, 'Возможное изменение исключённых полей внешним механизмом:', stage, warnings);
       }
       const blocking = changes.filter(item => !warnings.includes(item));
       if (!blocking.length) return;
@@ -310,7 +311,7 @@
     }
 
     function verifyFull(stage, expected, actual) {
-      verify(stage, expected, actual, 'protected.price');
+      verify(stage, expected, actual, 'protected.');
     }
 
     function protectedValues(snap) {
@@ -322,7 +323,25 @@
     }
 
     function verifyProtected(stage, before, after) {
-      verify(stage + ' защищённые поля', protectedValues(before), protectedValues(after), 'price');
+      verify(stage + ' защищённые поля', protectedValues(before), protectedValues(after), '');
+    }
+
+    function recoveryBackup(backup) {
+      const result = { ...backup };
+      for (const version of ['ru', 'kk', 'ruPublished', 'kkPublished']) {
+        const snap = backup[version];
+        if (!snap) continue;
+        const values = { ...snap.values }, protectedValues = { ...snap.protected };
+        for (const name of EXCLUDED) {
+          if (!own(values, name)) continue;
+          ensure(!own(protectedValues, name) || same(protectedValues[name], values[name]),
+            'Противоречивый снимок исключённого поля: ' + version + '/' + name);
+          protectedValues[name] = values[name];
+          delete values[name];
+        }
+        result[version] = { ...snap, values, protected: protectedValues };
+      }
+      return result;
     }
 
     function targetValues(uid, row) {
@@ -447,20 +466,21 @@
           'Есть неподтверждённая операция. Откройте Attribute ' + saved.documentId + ' и запустите синхронизацию текущей записи для проверки.');
         ensure(saved.stage === 'publish' && saved.backup?.ru && saved.backup?.kk && Array.isArray(saved.backup.targets),
           'Неподтверждённая операция требует ручной проверки: ' + saved.stage);
-        report.backup = saved.backup;
+        const backup = recoveryBackup(saved.backup);
+        report.backup = backup;
         report.plan = saved.plan || {};
         report.pending = saved.pending;
         const [ru, ruPublished, kk, kkPublished] = await Promise.all([
           snapshot('ru'), snapshot('ru', 'published'), snapshot('kk'), snapshot('kk', 'published')
         ]);
-        const expected = { values: saved.backup.ru.values, relations: saved.backup.ru.relations };
-        verifyFull('Восстановление RU Draft', saved.backup.ru, fullContent(ru));
-        verifyFull('Восстановление RU Published', saved.backup.ruPublished, fullContent(ruPublished));
+        const expected = { values: backup.ru.values, relations: backup.ru.relations };
+        verifyFull('Восстановление RU Draft', backup.ru, fullContent(ru));
+        verifyFull('Восстановление RU Published', backup.ruPublished, fullContent(ruPublished));
         verify('Восстановление KK Draft', expected, content(kk));
-        verify('Восстановление KK Draft защищённые поля', saved.backup.kk.protected, protectedValues(kk), 'price');
-        verify('Восстановление KK Published защищённые поля', saved.backup.kk.protected, protectedValues(kkPublished), 'price');
+        verify('Восстановление KK Draft защищённые поля', backup.kk.protected, protectedValues(kk), '');
+        verify('Восстановление KK Published защищённые поля', backup.kk.protected, protectedValues(kkPublished), '');
         await verifyPublished(kkPublished, expected);
-        await verifyTargets('Восстановление', saved.backup.targets);
+        await verifyTargets('Восстановление', backup.targets);
         if (!confirm('Предыдущая публикация ' + attributeId + ' проверена. Снять блокировку? Новых записей в CMS не будет.')) {
           report.status = 'cancelled'; return report;
         }
@@ -522,6 +542,7 @@
       if (window.attributeSyncStop === true) { report.status = 'cancelled'; return report; }
       const path = '/content-manager/collection-types/' + UID + '/' + encodeURIComponent(attributeId);
       if (Object.keys(currentPlan.patch).length) {
+        for (const name of EXCLUDED) ensure(!own(currentPlan.patch, name), name + ' исключён');
         report.pending = { stage: 'save', documentId: attributeId, fields: Object.keys(currentPlan.patch) };
         journal('save');
         await request('PUT', path + '?locale=kk', currentPlan.patch);
@@ -546,7 +567,7 @@
       verify('Relation delta перед Publish', currentPlan.delta, final.delta);
       ensure(!report.skipped.length && !Object.keys(final.patch).length, 'План изменился перед Publish');
       const payload = { ...beforePublishKK.values, ...final.delta };
-      ensure(!own(payload, 'price'), 'price исключён');
+      for (const name of EXCLUDED) ensure(!own(payload, name), name + ' исключён');
       report.pending = { stage: 'publish', documentId: attributeId, fields: Object.keys(report.plan) };
       journal('publish');
       await request('POST', path + '/actions/publish?locale=kk', payload);
