@@ -694,6 +694,10 @@
   async function scanProducts(render, report) {
     let fields = [];
     const CONCURRENCY = 5;
+    report.relationAnomalies = [];
+    report.relationBlocked = 0;
+
+    class RelationAnomaly extends Error {}
     function ensure(value, message) {
       if (!value) throw Error(message);
     }
@@ -796,7 +800,9 @@
       const items = Array.isArray(value) ? value : [value];
       const ids = items.map(item => unwrap(item)?.documentId);
       if (!ids.every(validDocumentId)) return { ids: null, count: null };
-      ensure(new Set(ids).size === ids.length, 'Дубли связей: ' + field);
+      if (new Set(ids).size !== ids.length) {
+        return { ids: null, count: null, duplicateIds: [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))] };
+      }
       if (singleRelation(def)) ensure(ids.length <= 1, 'Несколько to-one связей: ' + field);
       return { ids, count: ids.length };
     }
@@ -882,14 +888,29 @@
       const value = row.relations[field];
       if (value.ids !== null) return value.ids;
       report.relationFallbacks++;
-      const ids = await readPages('/content-manager/relations/' + UID + '/' +
+      const seen = new Set();
+      const diagnostic = value.duplicateIds ? { documentId: row.documentId, locale, field, duplicateIds: value.duplicateIds, status: 'pending' } : null;
+      if (diagnostic) report.relationAnomalies.push(diagnostic);
+      let ids;
+      try {
+        ids = await readPages('/content-manager/relations/' + UID + '/' +
         encodeURIComponent(row.documentId) + '/' + field, { locale, status: 'draft' }, item => {
         ensure(Number.isSafeInteger(item?.id) && item.id > 0 &&
           (!item.locale || item.locale === locale) && validDocumentId(item.documentId), 'Неверная relation: ' + row.documentId + '/' + field);
-        return item.documentId;
-      }, value.count);
-      if (singleRelation(def)) ensure(ids.length <= 1, 'Несколько to-one связей: ' + field);
-      return ids;
+          if (seen.has(item.documentId)) throw new RelationAnomaly('Дубли в relation API: ' + locale + '/' + field + '/' + item.documentId);
+          seen.add(item.documentId);
+          return item.documentId;
+        }, value.count);
+        if (singleRelation(def) && ids.length > 1) throw new RelationAnomaly('Несколько to-one связей: ' + locale + '/' + field);
+        if (diagnostic) diagnostic.status = 'resolved';
+        return ids;
+      } catch (error) {
+        if (diagnostic) {
+          diagnostic.status = 'error';
+          diagnostic.reason = error.message;
+        }
+        throw error;
+      }
     }
 
     function diff(ru, kk) {
@@ -954,7 +975,19 @@
           while (!failure && cursor < pairs.length) {
             guard();
             const [source, target] = pairs[cursor++];
-            const fields = await inspect(source, target);
+            let fields;
+            try {
+              fields = await inspect(source, target);
+            } catch (error) {
+              if (!(error instanceof RelationAnomaly)) throw error;
+              guard();
+              report.relationBlocked++;
+              report.blocked.push({ documentId: source.documentId, reason: error.message });
+              report.checked++;
+              console.warn(TAG, 'Товар исключён из синхронизации', source.documentId, error.message);
+              render('Сравнение RU / KK', source.documentId);
+              continue;
+            }
             guard();
             if (Object.keys(fields).length) {
               report.differences.push({ documentId: source.documentId, fields });
@@ -973,7 +1006,7 @@
       if (failure) throw failure;
       guard();
       ensure(report.checked === report.total &&
-        report.matched + report.differences.length === report.total &&
+        report.matched + report.differences.length + report.relationBlocked === report.total &&
         report.ruOnly + report.pairs === report.ruTotal &&
         report.kkOnly + report.pairs === report.kkTotal, 'Обход не завершён');
       report.differences.sort((a, b) => a.documentId.localeCompare(b.documentId));
