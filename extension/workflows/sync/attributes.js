@@ -17,8 +17,11 @@
     'time', 'datetime', 'uid'
   ]);
 
-  if (window[RUN_KEY]) return;
-  window[RUN_KEY] = true;
+  const CONFIG_RUN_KEY = '__tmAttributeConfigRunning';
+  const designSystem = window.__tmStrapiDesignSystem;
+  if (window[RUN_KEY] || window[CONFIG_RUN_KEY]) return;
+  if (!designSystem?.createToolStatus || !designSystem?.formatToolProgress) throw Error('Обновите расширения через forceUpdate()');
+  window[RUN_KEY] = window[CONFIG_RUN_KEY] = true;
   delete window.attributeSyncStop;
   let schemaPromise = null;
 
@@ -106,7 +109,7 @@
     return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
   }
 
-  async function normalize(attributeId, bulk = false) {
+  async function normalize(attributeId, bulk = false, recoveryOnly = false) {
     const report = {
       attributeId, status: 'running', startedAt: new Date().toISOString(),
       finishedAt: null, plan: {}, skipped: [], operations: [], published: [],
@@ -437,6 +440,7 @@
     try {
       await schemaCheck();
       const unfinished = localStorage.getItem(JOURNAL_KEY);
+      ensure(!recoveryOnly || unfinished, 'Журнал операции изменился. Запустите workflow повторно.');
       if (unfinished) {
         const saved = JSON.parse(unfinished);
         ensure(saved.documentId === attributeId && !bulk,
@@ -580,71 +584,6 @@
     return report;
   }
 
-  function parseCsv(source) {
-    const text = source.replace(/^\uFEFF/, '');
-    const rows = [];
-    let row = [], cell = '', quoted = false, closed = false;
-    function pushCell() {
-      row.push(cell);
-      cell = '';
-      closed = false;
-    }
-    function pushRow() {
-      pushCell();
-      rows.push(row);
-      row = [];
-    }
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
-      if (quoted) {
-        if (ch === '"') {
-          if (text[i + 1] === '"') { cell += '"'; i++; }
-          else { quoted = false; closed = true; }
-        } else cell += ch;
-      } else if (ch === ',') pushCell();
-      else if (ch === '\r' || ch === '\n') {
-        if (ch === '\r' && text[i + 1] === '\n') i++;
-        pushRow();
-      } else if (ch === '"' && !cell && !closed) quoted = true;
-      else {
-        if (closed || ch === '"') throw Error('Некорректный CSV');
-        cell += ch;
-      }
-    }
-    if (quoted) throw Error('Незакрытая кавычка в CSV');
-    if (row.length || cell || closed) pushRow();
-    const header = (rows.shift() || []).map(value => value.trim());
-    const index = header.indexOf('documentId');
-    if (index < 0 || header.lastIndexOf('documentId') !== index)
-      throw Error('Нужна одна колонка documentId в первой строке');
-    const ids = new Set();
-    let duplicates = 0;
-    for (const [i, values] of rows.entries()) {
-      const id = (values[index] || '').trim();
-      if (!id) continue;
-      if (!/^[a-zA-Z0-9]+$/.test(id))
-        throw Error('Некорректный documentId в строке ' + (i + 2));
-      if (ids.has(id)) duplicates++;
-      ids.add(id);
-    }
-    if (!ids.size) throw Error('В таблице нет documentId');
-    return { ids: [...ids], duplicates };
-  }
-
-  function exportUrl(value) {
-    let url;
-    try { url = new URL(value.trim()); }
-    catch { throw Error('Введите URL Google Sheets'); }
-    const match = url.pathname.match(/^\/spreadsheets\/d\/([a-zA-Z0-9_-]+)(?:\/.*)?$/);
-    if (url.origin !== 'https://docs.google.com' || !match || url.username || url.password)
-      throw Error('Нужна ссылка на Google Sheets');
-    const hash = new URLSearchParams(url.hash.slice(1));
-    const gid = hash.get('gid') ?? url.searchParams.get('gid');
-    if (gid !== null && !/^\d+$/.test(gid)) throw Error('Некорректный gid листа');
-    return 'https://docs.google.com/spreadsheets/d/' + match[1] +
-      '/export?format=csv' + (gid === null ? '' : '&gid=' + gid);
-  }
-
   function summarize(report) {
     const totals = report.operations.reduce((sum, op) => ({
       added: sum.added + op.connect, removed: sum.removed + op.disconnect
@@ -736,330 +675,532 @@
     return batch;
   }
 
-  async function chooseMode() {
-    const route = '/admin/content-manager/collection-types/' + UID + '/';
-    const pathname = location.pathname;
-    const current = pathname.startsWith(route) ? pathname.slice(route.length) : '';
-    const currentId = /^[a-zA-Z0-9]+$/.test(current) && current !== 'create' ? current : '';
-    const dialog = document.createElement('dialog');
-    dialog.setAttribute('data-tm-attribute-sync', '');
-    dialog.setAttribute('data-tm-tool-dialog', '');
-    dialog.setAttribute('data-tm-created', 'attribute-sync');
-    dialog.setAttribute('data-tm-ds', '');
-    dialog.setAttribute('aria-labelledby', 'tm-as-heading');
-    const style = document.createElement('style');
-    style.textContent = [
-      '[data-tm-attribute-sync] [hidden]{display:none!important}',
-      '[data-tm-attribute-sync] .tm-as-header,[data-tm-attribute-sync] .tm-as-actions,[data-tm-attribute-sync] .tm-as-line{display:flex;align-items:center;gap:8px}',
-      '[data-tm-attribute-sync] .tm-as-header,[data-tm-attribute-sync] .tm-as-line{justify-content:space-between}',
-      '[data-tm-attribute-sync] h2{font-size:20px;font-weight:600;line-height:1.3;margin:0 0 4px}',
-      '[data-tm-attribute-sync] h3{font-size:14px;font-weight:600;margin:0}',
-      '[data-tm-attribute-sync] p{margin:0;overflow-wrap:anywhere}',
-      '[data-tm-attribute-sync] .tm-as-stack{display:flex;flex-direction:column;gap:16px;margin-top:20px}',
-      '[data-tm-attribute-sync] .tm-as-switch{display:flex;gap:4px;padding:4px;border-radius:6px;background:var(--tm-ds-neutral100);border:1px solid var(--tm-ds-neutral200)}',
-      '[data-tm-attribute-sync] .tm-as-switch button{flex:1;min-width:0;padding:8px;border:1px solid transparent;background:transparent}',
-      '[data-tm-attribute-sync] .tm-as-switch button[aria-pressed="true"]{background:var(--tm-ds-neutral0);border-color:var(--tm-ds-primary600);color:var(--tm-ds-primary700)}',
-      '[data-tm-attribute-sync] .tm-as-switch button:disabled{opacity:.55}',
-      '[data-tm-attribute-sync] .tm-as-section{display:flex;flex-direction:column;gap:10px}',
-      '[data-tm-attribute-sync] input{width:100%;min-width:0;box-sizing:border-box}',
-      '[data-tm-attribute-sync] .tm-as-file{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;border:1px dashed var(--tm-ds-neutral300);border-radius:6px;padding:18px;overflow-wrap:anywhere}',
-      '[data-tm-attribute-sync] .tm-as-file input{font:inherit;color:inherit;font-size:12px;max-width:100%}',
-      '[data-tm-attribute-sync] .tm-as-file input::file-selector-button{font:inherit;color:inherit;background:var(--tm-ds-neutral100);border:1px solid var(--tm-ds-neutral200);border-radius:4px;padding:7px 10px;margin-right:8px;cursor:pointer}',
-      '[data-tm-attribute-sync] .tm-as-note{padding:12px;border-radius:6px;background:var(--tm-ds-neutral100);border:1px solid var(--tm-ds-neutral200)}',
-      '[data-tm-attribute-sync] [data-tone="error"]{color:var(--tm-ds-danger600)}',
-      '[data-tm-attribute-sync] [data-tone="success"]{color:var(--tm-ds-success600)}',
-      '[data-tm-attribute-sync] [data-tone="warning"]{color:var(--tm-ds-warning600)}',
-      '[data-tm-attribute-sync] .tm-as-primary:not(:disabled){background:var(--tm-ds-buttonPrimary600);border-color:var(--tm-ds-buttonPrimary600);color:var(--tm-ds-buttonNeutral0)}',
-      '[data-tm-attribute-sync] .tm-as-primary:hover:not(:disabled){background:var(--tm-ds-primary500)}',
-      '[data-tm-attribute-sync] .tm-as-close{width:32px;padding:0;font-size:20px;flex-shrink:0}',
-      '@media(max-width:420px){[data-tm-attribute-sync]{padding:16px}[data-tm-attribute-sync] .tm-as-actions>button{flex:1}}'
-    ].join('\n');
+  function newScanReport() {
+    return {
+    status: 'running', total: 0, checked: 0, matched: 0,
+    ruTotal: 0, kkTotal: 0, pairs: 0, ruOnly: 0, kkOnly: 0, relationFallbacks: 0, detailFallbacks: 0,
+    sourceLocale: 'ru', targetLocale: 'kk',
+    comparedFields: [], excludedFields: [...EXCLUDED], fieldDifferences: Object.create(null),
+    differences: [], blocked: [], requests: 0, errors: []
+  };
+  }
 
-    const add = (parent, tag, text = '', cls = '') => {
-      const node = document.createElement(tag);
-      node.textContent = text;
-      node.className = cls;
-      parent.appendChild(node);
-      return node;
-    };
-    const button = (parent, text, cls = '') => {
-      const node = add(parent, 'button', text, 'tm-ds-button ' + cls);
-      node.type = 'button';
-      return node;
-    };
-    const header = add(dialog, 'div', '', 'tm-as-header');
-    const heading = add(header, 'div');
-    add(heading, 'h2', 'syncer/attribute.js').id = 'tm-as-heading';
-    add(heading, 'p', 'Синхронизация полей и связей RU → KK', 'tm-ds-meta');
-    const cross = button(header, '×', 'tm-as-close');
-    cross.setAttribute('aria-label', 'Закрыть');
-
-    const form = add(dialog, 'div', '', 'tm-as-stack');
-    const modes = add(form, 'div', '', 'tm-as-switch');
-    modes.setAttribute('role', 'group');
-    modes.setAttribute('aria-label', 'Режим синхронизации');
-    const single = button(modes, 'Текущая запись');
-    single.title = currentId ? '' : 'Откройте карточку Attribute';
-    const multiple = button(modes, 'Массовая');
-    const singleForm = add(form, 'div', '', 'tm-as-section');
-    add(singleForm, 'h3', 'Открытая Attribute');
-    add(singleForm, 'p', currentId, 'tm-ds-meta tm-as-note');
-    add(singleForm, 'p', 'Поля и связи текущей записи будут сверены с RU. Цена исключена.', 'tm-ds-text');
-    const massForm = add(form, 'div', '', 'tm-as-section');
-    add(massForm, 'h3', 'Источник конфигурации');
-    const sources = add(massForm, 'div', '', 'tm-as-switch');
-    sources.setAttribute('role', 'group');
-    sources.setAttribute('aria-label', 'Источник конфигурации');
-    const local = button(sources, 'CSV-файл');
-    const remote = button(sources, 'Google Sheets');
-    const fileForm = add(massForm, 'div', '', 'tm-as-file');
-    add(fileForm, 'h3', 'Выберите CSV с documentId');
-    const file = add(fileForm, 'input');
-    file.type = 'file';
-    file.accept = '.csv,text/csv';
-    file.setAttribute('aria-label', 'CSV-файл конфигурации');
-    add(fileForm, 'p', 'Можно использовать файл из config → attribute.js.', 'tm-ds-meta');
-    const urlForm = add(massForm, 'div', '', 'tm-as-section');
-    const urlLabel = add(urlForm, 'label', 'URL Google Sheets', 'tm-ds-meta');
-    urlLabel.htmlFor = 'tm-as-url';
-    const input = add(urlForm, 'input', '', 'tm-ds-input');
-    input.id = 'tm-as-url';
-    input.type = 'url';
-    input.placeholder = 'https://docs.google.com/spreadsheets/d/…';
-    const preview = button(urlForm, 'Загрузить конфиг');
-    add(urlForm, 'p', 'Таблица должна быть доступна по ссылке.', 'tm-ds-meta');
-    const configStatus = add(massForm, 'p', 'Конфиг не загружен', 'tm-ds-meta tm-as-note');
-    configStatus.setAttribute('role', 'status');
-    add(form, 'p', 'Только KK Attribute. Цена не передаётся. Связанные записи отдельно не публикуются. При отсутствии целевой связи запись пропускается.', 'tm-ds-meta');
-
-    const result = add(dialog, 'div', '', 'tm-as-stack');
-    result.hidden = true;
-    const resultLine = add(result, 'div', '', 'tm-as-line');
-    const phase = add(resultLine, 'h3', 'Обработка');
-    const percent = add(resultLine, 'span', '', 'tm-ds-meta');
-    const progress = add(result, 'progress');
-    progress.setAttribute('aria-label', 'Прогресс синхронизации');
-    const detail = add(result, 'p', '', 'tm-ds-meta');
-    detail.setAttribute('role', 'status');
-    const resultError = add(result, 'p', '', 'tm-ds-text tm-as-note');
-    resultError.dataset.tone = 'error';
-    resultError.hidden = true;
-
-    const actions = add(dialog, 'div', '', 'tm-as-actions tm-ds-tool-actions');
-    const close = button(actions, 'Закрыть');
-    const reset = button(actions, 'Новая синхронизация');
-    const stop = button(actions, 'Остановить');
-    const save = button(actions, 'Скачать отчёт CSV');
-    const start = button(actions, 'Запустить', 'tm-as-primary');
-
-    let mode = currentId ? 'single' : 'bulk';
-    let source = 'file';
-    let config = null, busy = false, view = 'form', batch = null;
-
-    function setConfigStatus(text, tone = '') {
-      configStatus.textContent = text;
-      configStatus.dataset.tone = tone;
+  async function scanAttributes(render, report) {
+    let fields = [];
+    const CONCURRENCY = 3;
+    function ensure(value, message) {
+      if (!value) throw Error(message);
     }
 
-    function invalidate() {
-      config = null;
-      setConfigStatus('Конфиг не загружен');
+    function guard() {
+      if (window.attributeSyncStop === true) throw Error('Остановлено пользователем');
     }
 
-    function render() {
-      const inForm = view === 'form';
-      form.hidden = !inForm;
-      result.hidden = inForm;
-      single.setAttribute('aria-pressed', String(mode === 'single'));
-      multiple.setAttribute('aria-pressed', String(mode === 'bulk'));
-      local.setAttribute('aria-pressed', String(source === 'file'));
-      remote.setAttribute('aria-pressed', String(source === 'sheet'));
-      singleForm.hidden = mode !== 'single';
-      massForm.hidden = mode !== 'bulk';
-      fileForm.hidden = source !== 'file';
-      urlForm.hidden = source !== 'sheet';
-      single.disabled = busy || !currentId;
-      for (const node of [multiple, local, remote, file, input, preview]) node.disabled = busy;
-      preview.disabled = busy || !input.value.trim();
-      start.hidden = !inForm;
-      start.disabled = busy || (mode === 'single' ? !currentId : !config);
-      start.textContent = 'Синхронизировать' + (mode === 'bulk' && config ? ' · ' + config.ids.length : '');
-      close.disabled = cross.disabled = busy;
-      close.hidden = !inForm && busy;
-      stop.hidden = inForm || !busy || mode !== 'bulk';
-      stop.disabled = window.attributeSyncStop === true;
-      stop.textContent = stop.disabled ? 'Остановка…' : 'Остановить';
-      save.hidden = inForm || !batch;
-      reset.hidden = inForm || busy;
+    function token() {
+      let value = localStorage.getItem('jwtToken');
+      try { value = JSON.parse(value); } catch {}
+      ensure(typeof value === 'string' && value.trim(), 'Нет Admin jwtToken');
+      return value.trim().replace(/^Bearer\s+/i, '');
     }
 
-    function showConfig(value, name) {
-      config = value;
-      setConfigStatus(name + ' · ' + value.ids.length + ' записей' +
-        (value.duplicates ? ' · дублей исключено: ' + value.duplicates : ''), 'success');
-    }
-
-    function renderReport(report, done, id) {
-      batch = report;
-      const total = report.rows.length;
-      const running = report.status === 'running';
-      phase.textContent = running ? 'Синхронизация' : ({
-        completed: 'Синхронизация завершена',
-        partial: 'Завершено с исключениями',
-        stopped: 'Синхронизация остановлена',
-        cancelled: 'Синхронизация отменена'
-      })[report.status] || 'Итог';
-      progress.max = Math.max(total, 1);
-      progress.value = done;
-      percent.textContent = done + ' / ' + total + ' · ' + Math.round(100 * done / Math.max(total, 1)) + '%';
-      detail.textContent = running
-        ? (window.attributeSyncStop === true ? 'Остановка после текущей записи…' : '')
-        : 'Успешно: ' + report.rows.filter(row => row.status === 'completed').length +
-          ' · Исключения: ' + report.rows.filter(row => ['partial', 'stopped'].includes(row.status)).length;
-      detail.hidden = !detail.textContent;
-      const error = report.status === 'stopped' ? report.reports.at(-1)?.errors.join('; ') || '' : '';
-      resultError.textContent = error ? 'Ошибка. Подробнее в Console' : '';
-      resultError.hidden = !error;
-      if (error) console.error(TAG, error);
-      if (!running) console.log(TAG, 'Итог обработки', report);
-      render();
-    }
-
-    single.onclick = () => { mode = 'single'; render(); };
-    multiple.onclick = () => { mode = 'bulk'; render(); };
-    local.onclick = () => {
-      if (source === 'file') return;
-      source = 'file';
-      file.value = '';
-      invalidate();
-      render();
-    };
-    remote.onclick = () => {
-      if (source === 'sheet') return;
-      source = 'sheet';
-      file.value = '';
-      invalidate();
-      render();
-    };
-    input.addEventListener('input', () => { invalidate(); render(); });
-    file.addEventListener('change', async () => {
-      invalidate();
-      const selected = file.files?.[0];
-      if (!selected) { render(); return; }
-      busy = true;
-      setConfigStatus('Чтение CSV…');
-      render();
-      try {
-        if (!/\.csv$/i.test(selected.name)) throw Error('Выберите файл CSV');
-        showConfig(parseCsv(await selected.text()), selected.name);
-      } catch (error) {
-        setConfigStatus(error.message, 'error');
-        file.value = '';
-      } finally {
-        busy = false;
-        render();
-      }
-    });
-    preview.onclick = async () => {
-      if (busy) return;
-      invalidate();
-      busy = true;
-      setConfigStatus('Чтение Google Sheets…');
-      render();
-      try {
-        const url = exportUrl(input.value);
-        const response = await fetch(url, { credentials: 'omit', cache: 'no-store' });
-        if (!response.ok) throw Error('Google Sheets: HTTP ' + response.status);
-        if (!/^text\/csv\b/i.test(response.headers.get('content-type') || ''))
-          throw Error('Google Sheets не вернул CSV. Проверьте доступ по ссылке.');
-        showConfig(parseCsv(await response.text()), 'Google Sheets');
-      } catch (error) {
-        setConfigStatus(error.message, 'error');
-      } finally {
-        busy = false;
-        render();
-      }
-    };
-
-    reset.onclick = () => {
-      batch = null;
-      view = 'form';
-      delete window.attributeSyncStop;
-      file.value = '';
-      invalidate();
-      render();
-    };
-    stop.onclick = () => {
-      window.attributeSyncStop = true;
-      detail.hidden = false;
-      detail.textContent = 'Остановка после текущей записи…';
-      render();
-    };
-    save.onclick = () => { if (batch) downloadResults(batch); };
-    start.onclick = async () => {
-      if (busy || view !== 'form') return;
-      if (mode === 'single' && (!currentId || location.pathname !== pathname)) {
-        singleForm.querySelector('.tm-as-note').textContent = 'Открытая запись изменилась. Запустите инструмент повторно.';
-        return;
-      }
-      if (mode === 'bulk' && !config) return;
-      const ids = mode === 'single' ? [currentId] : config.ids.slice();
-      if (mode === 'bulk' && !confirm('Обработать ' + ids.length + ' Attribute RU → KK? Сначала одна контрольная запись, затем подтверждение продолжения.')) return;
-      delete window.attributeSyncStop;
-      busy = true;
-      view = 'result';
-      batch = null;
-      renderReport({ status: 'running', rows: ids.map(documentId => ({ documentId, status: 'pending' })), reports: [] }, 0, ids[0]);
-      try {
-        if (mode === 'bulk') {
-          batch = await runBatch(ids, renderReport);
-        } else {
-          const report = await normalize(currentId, false);
-          const singleBatch = { status: report.status, rows: [summarize(report)], reports: [report] };
-          renderReport(singleBatch, 1, '');
-          if (report.status === 'cancelled') batch = null;
-        }
-      } catch (error) {
-        phase.textContent = 'Ошибка синхронизации';
-        resultError.textContent = 'Ошибка. Подробнее в Console';
-        resultError.hidden = false;
-        console.error(TAG, error);
-      } finally {
-        busy = false;
-        render();
-      }
-    };
-
-    try {
-      document.head.appendChild(style);
-      if (document.querySelector('[data-tm-tool-dialog][open]')) throw Error('Закройте предыдущее окно инструмента');
-      document.body.appendChild(dialog);
-      window.__tmStrapiDesignSystem?.syncTheme();
-      render();
-      await new Promise(resolve => {
-        const finish = () => {
-          if (busy) return;
-          dialog.close();
-          resolve();
-        };
-        close.onclick = cross.onclick = finish;
-        dialog.addEventListener('cancel', event => {
-          event.preventDefault();
-          finish();
-        });
-        dialog.showModal();
+    async function get(path) {
+      guard();
+      report.requests++;
+      const response = await fetch(path, {
+        method: 'GET', cache: 'no-store', credentials: 'include',
+        headers: { Authorization: 'Bearer ' + token(), Accept: 'application/json' }
       });
-    } finally {
-      dialog.remove();
-      style.remove();
+      ensure(response.ok, 'HTTP ' + response.status + ': ' + path);
+      return response.json();
+    }
+
+    function own(value, key) {
+      return Object.prototype.hasOwnProperty.call(value, key);
+    }
+
+    function unwrap(raw) {
+      return raw?.attributes && !raw.documentId
+        ? { ...raw.attributes, id: raw.id } : raw;
+    }
+
+    function validDocumentId(value) {
+      return typeof value === 'string' && /^[a-z0-9]+$/i.test(value);
+    }
+
+    async function readPages(path, params, validate, expectedCount = null, onPage = () => {}) {
+      const rows = [], seen = new Set();
+      let total = null, pageCount = null;
+      for (let page = 1; page <= 10000; page++) {
+        const qs = new URLSearchParams({
+          ...params, page: String(page), pageSize: String(PAGE_SIZE)
+        });
+        const data = await get(path + '?' + qs);
+        const p = data?.pagination;
+        ensure(Array.isArray(data?.results) &&
+          Number.isSafeInteger(p?.total) && p.total >= 0 &&
+          Number.isSafeInteger(p?.pageCount) && p.pageCount >= 0 &&
+          Number(p.page) === page, 'Неверная пагинация: ' + path);
+        if (total === null) {
+          total = p.total;
+          pageCount = p.pageCount;
+        }
+        ensure(p.total === total && p.pageCount === pageCount &&
+          data.results.length <= PAGE_SIZE &&
+          (page >= pageCount || data.results.length > 0),
+          'Неполная или изменившаяся пагинация: ' + path);
+        for (const raw of data.results) {
+          const row = validate(unwrap(raw));
+          const id = typeof row === 'string' ? row : row.documentId;
+          ensure(validDocumentId(id) && !seen.has(id),
+            'Дубль или неверный documentId: ' + path);
+          seen.add(id);
+          rows.push(row);
+        }
+        onPage(rows.length, total);
+        if (page >= pageCount) break;
+        ensure(page < 10000, 'Превышен лимит страниц: ' + path);
+      }
+      ensure(rows.length === total && (expectedCount === null || expectedCount === total),
+        'Неполный набор данных: ' + path);
+      return rows;
+    }
+
+    async function readSchema() {
+      const data = await get('/content-manager/content-types');
+      ensure(Array.isArray(data?.data), 'Не удалось прочитать схему CMS');
+      const schema = data.data.find(type => type.uid === UID);
+      ensure(schema?.attributes && typeof schema.attributes === 'object', 'Нет схемы Attribute');
+      fields = Object.entries(schema.attributes).filter(([name]) => !SYSTEM.has(name) && !EXCLUDED.has(name));
+      ensure(fields.length > 0, 'Пустая схема Attribute');
+      for (const name of ['product', 'shade', 'volume', 'color_variant1C', 'filtry']) {
+        ensure(fields.some(([field, def]) => field === name && def.type === 'relation'),
+          'Изменилась схема Attribute.' + name);
+      }
+      for (const [name, def] of fields) {
+        ensure(SCALARS.has(def.type) || def.type === 'media' ||
+          (def.type === 'relation' && typeof def.target === 'string' &&
+            ['oneToOne', 'manyToOne', 'oneToMany', 'manyToMany', 'oneWay', 'manyWay'].includes(def.relation)),
+          'Неподдерживаемый тип Attribute.' + name + ': ' + def.type);
+      }
+      report.comparedFields = fields.map(([name, def]) => ({ name, type: def.type }));
+    }
+
+    function singleRelation(def) {
+      return ['oneToOne', 'manyToOne', 'oneWay'].includes(def.relation);
+    }
+
+    function inlineLinks(raw, present, field, def) {
+      if (!present || raw === undefined) return { ids: null, count: null };
+      const value = raw && typeof raw === 'object' && own(raw, 'data') ? raw.data : raw;
+      if (value === null) return { ids: [], count: 0 };
+      if (value && !Array.isArray(value) && typeof value === 'object' && own(value, 'count')) {
+        ensure(Number.isSafeInteger(value.count) && value.count >= 0, 'Неверный count: ' + field);
+        if (singleRelation(def)) ensure(value.count <= 1, 'Несколько to-one связей: ' + field);
+        return { ids: value.count === 0 ? [] : null, count: value.count };
+      }
+      const items = Array.isArray(value) ? value : [value];
+      const ids = items.map(item => unwrap(item)?.documentId);
+      if (!ids.every(validDocumentId)) return { ids: null, count: null };
+      ensure(new Set(ids).size === ids.length, 'Дубли связей: ' + field);
+      if (singleRelation(def)) ensure(ids.length <= 1, 'Несколько to-one связей: ' + field);
+      return { ids, count: ids.length };
+    }
+
+    function mediaValue(raw, def) {
+      const value = raw && typeof raw === 'object' && own(raw, 'data') ? raw.data : raw;
+      if (value === null) return def.multiple ? [] : null;
+      const idOf = item => Number.isSafeInteger(item) ? item : item?.id;
+      if (def.multiple) {
+        if (!Array.isArray(value)) return undefined;
+        const ids = value.map(idOf);
+        return ids.every(id => Number.isSafeInteger(id) && id > 0) ? ids : undefined;
+      }
+      const id = idOf(value);
+      return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+    }
+
+    function canonical(value) {
+      if (Array.isArray(value)) return value.map(canonical);
+      if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+      }
+      return value;
+    }
+
+    function readValue(raw, def) {
+      if (raw === undefined) return undefined;
+      if (def.type === 'media') return mediaValue(raw, def);
+      return canonical(raw);
+    }
+
+    function parseRecord(row) {
+      const relations = Object.create(null), values = Object.create(null), missing = [];
+      for (const [name, def] of fields) {
+        if (def.type === 'relation') {
+          relations[name] = inlineLinks(row[name], own(row, name), name, def);
+        } else {
+          const value = own(row, name) ? readValue(row[name], def) : undefined;
+          if (value === undefined) missing.push(name);
+          else values[name] = value;
+        }
+      }
+      return { documentId: row.documentId, relations, values, missing };
+    }
+
+    async function listAttributes(locale, render) {
+      let previousId = 0;
+      const params = { locale, status: 'draft', sort: 'id:ASC' };
+      for (const [name, def] of fields) {
+        if (def.type === 'relation') params['populate[' + name + '][fields][0]'] = 'documentId';
+        if (def.type === 'media') params['populate[' + name + '][fields][0]'] = 'id';
+      }
+      return readPages('/content-manager/collection-types/' + UID, params, row => {
+        ensure(row?.locale === locale && Number.isSafeInteger(row.id) && row.id > previousId,
+          'Неверная локаль или порядок ' + locale + ' Attribute');
+        previousId = row.id;
+        ensure(validDocumentId(row.documentId), 'Нет documentId Attribute');
+        return parseRecord(row);
+      }, null, (loaded, total) => {
+        report[locale + 'Total'] = loaded;
+        render('Чтение ' + locale.toUpperCase() + ': ' + loaded + '/' + total, '', { loaded, total });
+      });
+    }
+
+    async function fillMissing(row, locale) {
+      if (!row.missing.length) return;
+      report.detailFallbacks++;
+      const data = await get('/content-manager/collection-types/' + UID + '/' +
+        encodeURIComponent(row.documentId) + '?locale=' + locale + '&status=draft');
+      const detail = unwrap(data?.data);
+      ensure(detail?.documentId === row.documentId && detail.locale === locale,
+        'Неверная карточка: ' + row.documentId + '/' + locale);
+      for (const name of row.missing) {
+        const def = fields.find(([field]) => field === name)[1];
+        const value = own(detail, name) ? readValue(detail[name], def) : undefined;
+        ensure(value !== undefined, 'Не удалось прочитать ' + row.documentId + '/' + locale + '/' + name);
+        row.values[name] = value;
+      }
+      row.missing = [];
+    }
+
+    async function links(row, field, locale, def) {
+      const value = row.relations[field];
+      if (value.ids !== null) return value.ids;
+      report.relationFallbacks++;
+      const ids = await readPages('/content-manager/relations/' + UID + '/' +
+        encodeURIComponent(row.documentId) + '/' + field, { locale, status: 'draft' }, item => {
+        ensure(Number.isSafeInteger(item?.id) && item.id > 0 &&
+          validDocumentId(item.documentId), 'Неверная relation: ' + row.documentId + '/' + field);
+        return item.documentId;
+      }, value.count);
+      if (singleRelation(def)) ensure(ids.length <= 1, 'Несколько to-one связей: ' + field);
+      return ids;
+    }
+
+    function diff(ru, kk) {
+      const source = new Set(ru), target = new Set(kk);
+      return {
+        connect: ru.filter(id => !target.has(id)).sort(),
+        disconnect: kk.filter(id => !source.has(id)).sort()
+      };
+    }
+
+    async function inspect(ru, kk) {
+      await fillMissing(ru, 'ru');
+      await fillMissing(kk, 'kk');
+      const changes = Object.create(null);
+      for (const [field, def] of fields) {
+        guard();
+        if (def.type === 'relation') {
+          const source = await links(ru, field, 'ru', def);
+          const target = await links(kk, field, 'kk', def);
+          const delta = diff(source, target);
+          if (delta.connect.length || delta.disconnect.length) changes[field] = delta;
+        } else {
+          const source = ru.values[field], target = kk.values[field];
+          ensure(source !== undefined && target !== undefined,
+            'Неполные данные: ' + ru.documentId + '/' + field);
+          if (JSON.stringify(source) !== JSON.stringify(target)) {
+            changes[field] = { ru: source, kk: target };
+          }
+        }
+      }
+      return changes;
+    }
+
+    async function scan(render) {
+      render('Чтение схемы Attribute');
+      await readSchema();
+      const ru = await listAttributes('ru', render);
+      const kk = await listAttributes('kk', render);
+      const kkById = new Map(kk.map(row => [row.documentId, row]));
+      const ruIds = new Set(ru.map(row => row.documentId));
+      const pairs = [];
+      for (const row of ru) {
+        const target = kkById.get(row.documentId);
+        if (target) pairs.push([row, target]);
+        else {
+          report.ruOnly++;
+          report.blocked.push({ documentId: row.documentId, reason: 'Отсутствует KK Attribute' });
+        }
+      }
+      for (const row of kk) {
+        if (!ruIds.has(row.documentId)) {
+          report.kkOnly++;
+          report.blocked.push({ documentId: row.documentId, reason: 'Отсутствует RU Attribute' });
+        }
+      }
+      report.total = pairs.length;
+      report.pairs = pairs.length;
+      render('Сравнение RU / KK');
+      let cursor = 0, failure = null;
+      async function worker() {
+        try {
+          while (!failure && cursor < pairs.length) {
+            guard();
+            const [source, target] = pairs[cursor++];
+            const fields = await inspect(source, target);
+            guard();
+            if (Object.keys(fields).length) {
+              report.differences.push({ documentId: source.documentId, fields });
+              for (const name of Object.keys(fields)) {
+                report.fieldDifferences[name] = (report.fieldDifferences[name] || 0) + 1;
+              }
+            } else report.matched++;
+            report.checked++;
+            render('Сравнение RU / KK', source.documentId);
+          }
+        } catch (error) {
+          failure ||= error;
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pairs.length) }, worker));
+      if (failure) throw failure;
+      guard();
+      ensure(report.checked === report.total &&
+        report.matched + report.differences.length === report.total &&
+        report.ruOnly + report.pairs === report.ruTotal &&
+        report.kkOnly + report.pairs === report.kkTotal, 'Обход не завершён');
+      report.differences.sort((a, b) => a.documentId.localeCompare(b.documentId));
+      report.blocked.sort((a, b) => a.documentId.localeCompare(b.documentId));
+      report.status = 'completed';
+    }
+    await scan(render);
+    return report;
+  }
+
+  function exportScan(report, name) {
+    const columns = ['documentId', 'status', 'reason', 'fields'];
+    const rows = [
+      ...report.differences.map(item => ({
+        documentId: item.documentId, status: 'difference',
+        reason: Object.keys(item.fields).join(', '), fields: JSON.stringify(item.fields)
+      })),
+      ...report.blocked.map(item => ({ ...item, status: 'blocked' }))
+    ];
+    const cell = value => {
+      let text = String(value ?? '');
+      if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+      return '"' + text.replace(/"/g, '""') + '"';
+    };
+    const csv = '\uFEFF' + columns.join(';') + '\n' +
+      rows.map(row => columns.map(key => cell(row[key])).join(';')).join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  const workflow = {
+    status: 'running', stage: 'config', startedAt: new Date().toISOString(),
+    finishedAt: null, config: newScanReport(), batch: null, audit: null, errors: []
+  };
+  window.attributeSyncWorkflowReport = workflow;
+  window.attributeConfigReport = workflow.config;
+  window.attributeSyncBatchReport = null;
+  let ui, stop, configSave, ready, save, auditSave;
+  let lastLog = -Infinity, lastPhase = '';
+
+  function render(phase, done, total, detail = '') {
+    ui.phase.textContent = phase;
+    ui.setProgress(done, total);
+    ui.detail.textContent = designSystem.formatToolProgress(done, total) + (detail ? '\n' + detail : '');
+    const now = performance.now();
+    if (phase !== lastPhase || now - lastLog >= 5000) {
+      console.log(TAG, phase, { done, total, detail });
+      lastPhase = phase;
+      lastLog = now;
     }
   }
 
+  async function runScan(report, label) {
+    try {
+      await scanAttributes((phase, id, reading) => {
+        render(label + ' · ' + (reading ? phase.split(':')[0] : phase),
+          reading ? reading.loaded : report.checked,
+          reading ? reading.total : report.total,
+          'Расхождения: ' + report.differences.length + ' · Исключения: ' + report.blocked.length);
+      }, report);
+      console.log(TAG, label, report);
+    } catch (error) {
+      report.status = window.attributeSyncStop === true ? 'stopped' : 'error';
+      report.errors.push(error.message);
+      throw error;
+    }
+  }
+
+  function renderBatch(batch, done) {
+    workflow.batch = batch;
+    render('Синхронизация RU → KK', done, batch.rows.length,
+      'Успешно: ' + batch.rows.filter(row => row.status === 'completed').length +
+      ' · Исключения: ' + batch.rows.filter(row => ['partial', 'stopped'].includes(row.status)).length +
+      (window.attributeSyncStop === true ? ' · Остановка после текущей записи…' : ''));
+  }
+
+  function saveConfig() {
+    exportScan(workflow.config, 'attribute-config.csv');
+  }
+
+  function saveAudit() {
+    exportScan(workflow.audit, 'attribute-audit.csv');
+  }
+
+  function waitForReady() {
+    workflow.stage = 'confirmation';
+    const config = workflow.config;
+    const stopAction = stop.onclick;
+    render('Конфиг готов', config.checked, config.total,
+      'К синхронизации: ' + config.differences.length +
+      ' · Исключения: ' + config.blocked.length +
+      '\nПросмотрите скачанный CSV и нажмите «Готово».');
+    stop.textContent = 'Отмена';
+    ready.hidden = false;
+    return new Promise(resolve => {
+      const finish = confirmed => {
+        ready.hidden = true;
+        ready.onclick = null;
+        stop.onclick = stopAction;
+        stop.textContent = 'Остановить';
+        ui.dialog.removeEventListener('cancel', cancel);
+        resolve(confirmed);
+      };
+      const cancel = () => finish(false);
+      ready.onclick = () => finish(true);
+      stop.onclick = cancel;
+      ui.dialog.addEventListener('cancel', cancel);
+    });
+  }
+
+  async function recover(raw) {
+    workflow.stage = 'recovery';
+    const saved = JSON.parse(raw);
+    ensure(validDocumentId(saved.documentId), 'Некорректный журнал Attribute');
+    ensure(location.pathname === '/admin/content-manager/collection-types/' + UID + '/' + saved.documentId,
+      'Есть неподтверждённая операция. Откройте Attribute ' + saved.documentId + ' и повторно запустите sync/attributes.js.');
+    ensure(saved.stage === 'publish', 'Неподтверждённая операция требует ручной проверки: ' + saved.stage);
+    render('Проверка предыдущей публикации', 0, 1, saved.documentId);
+    stop.disabled = true;
+    const report = await normalize(saved.documentId, false, true);
+    workflow.batch = { status: report.status, rows: [summarize(report)], reports: [report] };
+    window.attributeSyncBatchReport = workflow.batch;
+    workflow.status = report.status;
+    downloadResults(workflow.batch);
+  }
+
+  function finishSummary() {
+    const config = workflow.config, audit = workflow.audit, batch = workflow.batch;
+    const checked = audit?.status === 'completed' ? audit : config;
+    const recovery = workflow.stage === 'recovery';
+    const labels = {
+      completed: recovery ? 'Предыдущая публикация проверена' : 'Синхронизация завершена',
+      partial: 'Завершено с исключениями',
+      stopped: 'Остановлено',
+      cancelled: 'Отменено',
+      error: 'Ошибка. Подробнее в Console'
+    };
+    const detail = [
+      ...(!recovery ? ['К синхронизации: ' + config.differences.length] : []),
+      ...(batch ? ['Обработано: ' + batch.reports.length + ' · Успешно: ' +
+        batch.rows.filter(row => row.status === 'completed').length] : []),
+      ...(audit?.status === 'completed' ? ['Осталось расхождений: ' + audit.differences.length] : []),
+      ...(!recovery ? ['Исключения проверки: ' + checked.blocked.length] : []),
+      ...(workflow.errors.length ? [workflow.errors.join('\n')] : []),
+      ...(!recovery && batch && audit?.status !== 'completed' ? ['Итоговый аудит не завершён'] : [])
+    ].join('\n');
+    render(labels[workflow.status] || 'Итог', recovery ? (batch?.reports.length || 0) : checked.checked,
+      recovery ? 1 : checked.total, detail);
+  }
+
   try {
-    await chooseMode();
+    ui = designSystem.createToolStatus('sync/attributes.js');
+    stop = ui.button('Остановить');
+    configSave = ui.button('Скачать конфиг');
+    ready = ui.button('Готово');
+    ready.classList.add('tm-ds-button-primary');
+    save = ui.button('Скачать отчёт CSV');
+    auditSave = ui.button('Скачать аудит');
+    configSave.hidden = ready.hidden = save.hidden = auditSave.hidden = true;
+    stop.onclick = () => {
+      window.attributeSyncStop = true;
+      stop.disabled = true;
+      stop.textContent = 'Остановка…';
+    };
+    configSave.onclick = saveConfig;
+    save.onclick = () => { if (workflow.batch) downloadResults(workflow.batch); };
+    auditSave.onclick = saveAudit;
+    ui.open();
+    const pending = localStorage.getItem(JOURNAL_KEY);
+    if (pending) {
+      await recover(pending);
+    } else {
+      await runScan(workflow.config, 'Конфигурация');
+      configSave.hidden = false;
+      saveConfig();
+      const ids = workflow.config.differences.map(item => item.documentId);
+      if (window.attributeSyncStop === true) {
+        workflow.status = 'stopped';
+      } else if (!ids.length) {
+        workflow.status = workflow.config.blocked.length ? 'partial' : 'completed';
+      } else if (!await waitForReady()) {
+        workflow.status = 'cancelled';
+      } else {
+        ensure(!localStorage.getItem(JOURNAL_KEY), 'Появилась неподтверждённая операция Attribute');
+        workflow.stage = 'sync';
+        workflow.batch = await runBatch(ids, renderBatch);
+        if (workflow.batch.status === 'stopped' || window.attributeSyncStop === true) {
+          workflow.status = 'stopped';
+        } else {
+          workflow.stage = 'audit';
+          workflow.audit = newScanReport();
+          await runScan(workflow.audit, 'Итоговый аудит');
+          auditSave.hidden = false;
+          saveAudit();
+          workflow.status = workflow.batch.status === 'completed' &&
+            !workflow.audit.differences.length && !workflow.audit.blocked.length ? 'completed' : 'partial';
+        }
+      }
+    }
   } catch (error) {
+    workflow.status = window.attributeSyncStop === true ? 'stopped' : 'error';
+    workflow.errors.push(error.message);
     console.error(TAG, error);
   } finally {
-    window[RUN_KEY] = false;
+    workflow.finishedAt = new Date().toISOString();
+    if (workflow.status === 'running') workflow.status = 'error';
+    try {
+      if (ui && stop) {
+        ready.hidden = true;
+        save.hidden = !workflow.batch;
+        finishSummary();
+      }
+    } finally {
+      window[RUN_KEY] = window[CONFIG_RUN_KEY] = false;
+      if (ui && stop) ui.finish(stop);
+    }
+    console.log(TAG, 'Workflow', workflow);
   }
 })();

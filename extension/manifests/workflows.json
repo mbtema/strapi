@@ -6,11 +6,7 @@
       "group": "sync"
     },
     {
-      "file": "sync/config/attribute.js",
-      "group": "sync"
-    },
-    {
-      "file": "sync/syncer/attribute.js",
+      "file": "sync/attributes.js",
       "group": "sync"
     },
     {
