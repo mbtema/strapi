@@ -829,12 +829,42 @@
   }
 
   async function scanCategories(render, report) {
-    let components;
+    const CATEGORY_LIMIT = 5;
+    const REQUEST_LIMIT = 10;
+    let components, failure = null, active = 0;
+    const queue = [];
+
+    function fail(error) {
+      if (!failure) failure = error;
+    }
+
+    async function parallel(promises) {
+      const results = await Promise.allSettled(promises.map(promise =>
+        Promise.resolve(promise).catch(error => {
+          fail(error);
+          throw error;
+        })));
+      const rejected = results.find(result => result.status === 'rejected');
+      if (rejected) throw failure || rejected.reason;
+      return results.map(result => result.value);
+    }
+
+    async function acquire() {
+      if (active < REQUEST_LIMIT) active++;
+      else await new Promise(resolve => queue.push(resolve));
+    }
+
+    function release() {
+      const next = queue.shift();
+      if (next) next();
+      else active--;
+    }
     function ensure(value, message) {
       if (!value) throw Error(message);
     }
 
     function guard() {
+      if (failure) throw failure;
       if (window.categoryRelationsStop === true) throw Error('Остановлено пользователем');
     }
 
@@ -847,14 +877,23 @@
 
     async function get(path, optional = false) {
       guard();
-      report.requests++;
-      const response = await fetch(path, {
-        method: 'GET', cache: 'no-store', credentials: 'include',
-        headers: { Authorization: 'Bearer ' + token(), Accept: 'application/json' }
-      });
-      if (optional && response.status === 404) return null;
-      ensure(response.ok, 'HTTP ' + response.status + ': ' + path);
-      return response.json();
+      await acquire();
+      try {
+        guard();
+        report.requests++;
+        const response = await fetch(path, {
+          method: 'GET', cache: 'no-store', credentials: 'include',
+          headers: { Authorization: 'Bearer ' + token(), Accept: 'application/json' }
+        });
+        if (optional && response.status === 404) return null;
+        ensure(response.ok, 'HTTP ' + response.status + ': ' + path);
+        return await response.json();
+      } catch (error) {
+        fail(error);
+        throw error;
+      } finally {
+        release();
+      }
     }
 
     async function readPages(path, params, validate, expectedCount = null, onPage = () => {}) {
@@ -939,7 +978,7 @@
     }
 
     async function inspect(id) {
-      const [ru, kk] = await Promise.all([detail(id, 'ru'), detail(id, 'kk')]);
+      const [ru, kk] = await parallel([detail(id, 'ru'), detail(id, 'kk')]);
       if (!kk) return { blocked: 'Отсутствует KK Category' };
       if (ru.products.count > 0) return { blocked: 'RU products не пусто' };
       let content;
@@ -949,13 +988,16 @@
       const changes = Object.fromEntries(Object.keys(content).map(name => [name, {
         kind: 'content', before: current[name], after: content[name]
       }]));
-      for (const field of FIELDS) {
+      const deltas = await parallel(FIELDS.map(async field => {
         guard();
-        const [source, target] = await Promise.all([
+        const [source, target] = await parallel([
           links(id, field, 'ru', ru[field].count),
           links(id, field, 'kk', kk[field].count)
         ]);
-        const delta = diff(source, target);
+        return diff(source, target);
+      }));
+      for (const [index, field] of FIELDS.entries()) {
+        const delta = deltas[index];
         if (delta.connect.length || delta.disconnect.length) changes[field] = delta;
       }
       return { changes };
@@ -965,15 +1007,33 @@
       const ids = await listCategories(render);
       report.total = ids.length;
       render('Проверка Category');
-      for (const id of ids) {
-        guard();
-        const result = await inspect(id);
-        if (result.blocked) report.blocked.push({ documentId: id, reason: result.blocked });
-        else if (Object.keys(result.changes).length)
-          report.differences.push({ documentId: id, fields: result.changes });
-        else report.matched++;
-        report.checked++;
-        render('Проверка Category', id);
+      const positions = new Map(ids.map((id, index) => [id, index]));
+      let cursor = 0;
+      async function worker() {
+        while (cursor < ids.length) {
+          guard();
+          const id = ids[cursor++];
+          try {
+            const result = await inspect(id);
+            guard();
+            if (result.blocked) report.blocked.push({ documentId: id, reason: result.blocked });
+            else if (Object.keys(result.changes).length)
+              report.differences.push({ documentId: id, fields: result.changes });
+            else report.matched++;
+            report.checked++;
+            render('Проверка Category', id);
+          } catch (error) {
+            fail(error);
+            throw error;
+          }
+        }
+      }
+      try {
+        await parallel(Array.from({ length: Math.min(CATEGORY_LIMIT, ids.length) }, () => worker()));
+      } finally {
+        const byPosition = (a, b) => positions.get(a.documentId) - positions.get(b.documentId);
+        report.differences.sort(byPosition);
+        report.blocked.sort(byPosition);
       }
       guard();
       ensure(report.checked === report.total, 'Обход не завершён');
@@ -981,7 +1041,7 @@
     }
 
 
-    const [types, parts] = await Promise.all([
+    const [types, parts] = await parallel([
       get('/content-manager/content-types'), get('/content-manager/components')
     ]);
     ensure(Array.isArray(types?.data) && Array.isArray(parts?.data), 'Не удалось прочитать схемы CMS');
