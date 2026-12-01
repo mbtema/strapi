@@ -34,6 +34,10 @@
       "group": "service"
     },
     {
+      "file": "service/schema.js",
+      "group": "service"
+    },
+    {
       "file": "service/styles.js",
       "group": "service"
     }
