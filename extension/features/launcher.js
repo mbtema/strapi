@@ -215,9 +215,7 @@
   }
 
   function render(grid, options, entries, status, dialog) {
-    const columns = options.root === 'tools'
-      ? [['extractor', 'pusher'], ['service']]
-      : [['locale', 'catalog'], ['sync']];
+    const columns = options.groups.map(group => [group]);
     for (const groups of columns) {
       const column = add(grid, 'div', '', 'tm-ds-launcher-column');
       for (const group of groups) {
