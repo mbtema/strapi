@@ -1,14 +1,24 @@
 (() => {
   'use strict';
 
-  const GLOBAL = '__tmLauncherRuntime';
+  const GLOBAL = '__tmLauncher';
   if (window[GLOBAL]) return;
   const RAW_ROOT = 'https://raw.githubusercontent.com/mbtema/strapi/';
   const COMMIT_RE = /^[0-9a-f]{40}$/;
   const ACTIVE_RUNS_KEY = '__tmToolsLauncherActiveRuns';
   const activeRuns = window[ACTIVE_RUNS_KEY] instanceof Set ? window[ACTIVE_RUNS_KEY] : new Set();
   window[ACTIVE_RUNS_KEY] = activeRuns;
-  const registered = new Set();
+  const optionsList = [{
+    root: 'tools',
+    title: 'Tools',
+    groups: ['catalog', 'extractor', 'pusher', 'service'],
+    pathPattern: /^(?:catalog|extractor|pusher|service)\/[a-z][a-zA-Z0-9-]*\.js$/
+  }, {
+    root: 'workflows',
+    title: 'Workflows',
+    groups: ['locale', 'sync'],
+    pathPattern: /^(?:locale|sync(?:\/(?:config|syncer))?)\/[a-z][a-zA-Z0-9-]*\.js$/
+  }];
   let current = null;
   let opening = false;
 
@@ -27,8 +37,7 @@
     return response.text();
   }
 
-  async function loadManifest(options) {
-    const commit = runningCommit();
+  async function loadManifest(options, commit) {
     const manifest = JSON.parse(await loadText('manifests/' + options.root + '.json', commit));
     if (manifest?.schemaVersion !== 1 || !Array.isArray(manifest[options.root])) {
       throw new Error('Некорректный manifest: ' + options.root);
@@ -158,15 +167,16 @@
       setStatus(status, 'Уже запущен: ' + tool.file, true);
       return;
     }
-    if (current?.dialog !== dialog || current.loading) return;
+    if (current?.dialog !== dialog || current.loading || current.options !== options) return;
     current.loading = true;
+    current.tabButtons.forEach(node => { node.disabled = true; });
     activeRuns.add(file);
     setStatus(status, 'Загрузка: ' + tool.file);
 
     try {
       const code = await loadText(file, tool.commit);
       if (!dialog.open || current?.dialog !== dialog || !auth.authorized() ||
-          runningCommit() !== tool.commit) {
+          runningCommit() !== tool.commit || document.querySelectorAll('[data-tm-tool-dialog][open]').length !== 1) {
         activeRuns.delete(file);
         if (dialog.open) closeLauncher(dialog);
         return;
@@ -182,7 +192,10 @@
       console.warn('[' + options.title + ']', error);
       if (dialog.open) setStatus(status, 'Ошибка: ' + error.message, true);
     } finally {
-      if (current?.dialog === dialog) current.loading = false;
+      if (current?.dialog === dialog) {
+        current.loading = false;
+        current.tabButtons.forEach(node => { node.disabled = false; });
+      }
     }
   }
 
@@ -232,32 +245,95 @@
     }
   }
 
-  async function openLauncher(options) {
+  async function selectTab(state, index, focus = false) {
+    if (current !== state || state.loading || !state.dialog.open) return;
+    const options = optionsList[index];
+    state.options = options;
+    const selection = ++state.selection;
+    state.tabButtons.forEach((node, i) => {
+      node.setAttribute('aria-selected', String(i === index));
+      node.tabIndex = i === index ? 0 : -1;
+    });
+    state.panel.setAttribute('aria-labelledby', state.tabButtons[index].id);
+    if (focus) state.tabButtons[index].focus();
+    state.grid.replaceChildren();
+    setStatus(state.status, 'Загрузка...');
+    try {
+      if (runningCommit() !== state.commit) throw new Error('Выполните forceUpdate()');
+      let pending = state.manifests.get(options.root);
+      if (!pending) {
+        pending = loadManifest(options, state.commit).catch(error => {
+          state.manifests.delete(options.root);
+          throw error;
+        });
+        state.manifests.set(options.root, pending);
+      }
+      const items = await pending;
+      if (current !== state || !state.dialog.open || state.selection !== selection) return;
+      if (runningCommit() !== state.commit) throw new Error('Выполните forceUpdate()');
+      if (!items.length) throw new Error('Пустой manifest: ' + options.root);
+      render(state.grid, options, items, state.status, state.dialog);
+      setStatus(state.status, '');
+    } catch (error) {
+      console.warn('[Launcher]', error);
+      if (current === state && state.dialog.open && state.selection === selection) {
+        setStatus(state.status, 'Ошибка: ' + error.message, true);
+      }
+    }
+  }
+
+  async function openLauncher() {
     if (current) {
-      const same = current.options.root === options.root;
       closeLauncher(current.dialog);
-      if (same) return;
+      return;
     }
     if (opening || document.querySelector('[data-tm-tool-dialog][open]')) return;
     opening = true;
+    let dialog;
     try {
       const auth = window.__tmLauncherAuth;
       if (!auth || !await auth.request() || !auth.authorized()) return;
       if (document.querySelector('[data-tm-tool-dialog][open]')) return;
-      const dialog = document.createElement('dialog');
+      dialog = document.createElement('dialog');
       dialog.setAttribute('data-tm-tool-dialog', '');
-      dialog.setAttribute('data-tm-created', options.root + '-launcher');
+      dialog.setAttribute('data-tm-created', 'launcher');
       dialog.setAttribute('data-tm-ds', '');
-      dialog.setAttribute('aria-label', options.title);
-      dialog.setAttribute('data-tm-launcher', options.root);
-      const title = add(dialog, 'h2', options.title, 'tm-ds-heading tm-ds-tool-title');
+      dialog.setAttribute('aria-label', 'Launcher');
+      dialog.setAttribute('data-tm-launcher', 'unified');
+      const title = add(dialog, 'h2', 'Launcher', 'tm-ds-heading tm-ds-tool-title');
       title.tabIndex = -1;
-      title.setAttribute('autofocus', '');
       const body = add(dialog, 'div', '', 'tm-ds-tool-body');
-      const grid = add(body, 'div', '', 'tm-ds-launcher-grid');
+      const tabs = add(body, 'div', '', 'tm-ds-tablist');
+      tabs.setAttribute('role', 'tablist');
+      tabs.setAttribute('aria-label', 'Launcher');
+      const panel = add(body, 'div');
+      panel.id = 'tm-launcher-panel';
+      panel.setAttribute('role', 'tabpanel');
+      const grid = add(panel, 'div', '', 'tm-ds-launcher-grid');
       const status = add(body, 'p', '', 'tm-ds-text tm-ds-tool-detail');
       status.setAttribute('role', 'status');
       setStatus(status, 'Загрузка...');
+      const state = { dialog, panel, grid, status, tabButtons: [], options: null, loading: false,
+        selection: 0, commit: runningCommit(), manifests: new Map() };
+      optionsList.forEach((options, index) => {
+        const tab = add(tabs, 'button', options.title, 'tm-ds-tab');
+        tab.type = 'button';
+        tab.id = 'tm-launcher-tab-' + options.root;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-controls', panel.id);
+        tab.setAttribute('aria-selected', String(index === 0));
+        tab.tabIndex = index === 0 ? 0 : -1;
+        tab.addEventListener('click', () => selectTab(state, index));
+        tab.addEventListener('keydown', event => {
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? optionsList.length - 1 :
+            event.key === 'ArrowRight' ? (index + 1) % optionsList.length :
+            event.key === 'ArrowLeft' ? (index + optionsList.length - 1) % optionsList.length : -1;
+          if (next < 0) return;
+          event.preventDefault();
+          selectTab(state, next, true);
+        });
+        state.tabButtons.push(tab);
+      });
       dialog.addEventListener('cancel', event => {
         event.preventDefault();
         closeLauncher(dialog);
@@ -270,38 +346,25 @@
             event.clientY < bounds.top || event.clientY > bounds.bottom) closeLauncher(dialog);
       });
       document.body.appendChild(dialog);
-      current = { dialog, options, loading: false };
-      try {
-        dialog.showModal();
-        title.focus();
-        const items = await loadManifest(options);
-        if (!dialog.open || current?.dialog !== dialog) return;
-        if (!items.length) throw new Error('Пустой manifest: ' + options.root);
-        render(grid, options, items, status, dialog);
-        setStatus(status, '');
-      } catch (error) {
-        console.warn('[' + options.title + ']', error);
-        if (dialog.open) setStatus(status, 'Ошибка: ' + error.message, true);
-        else closeLauncher(dialog);
-      }
+      current = state;
+      dialog.showModal();
+      title.focus();
+      void selectTab(state, 0);
     } catch (error) {
-      console.warn('[' + options.title + ']', error);
+      if (dialog) closeLauncher(dialog);
+      console.warn('[Launcher]', error);
     } finally {
       opening = false;
     }
   }
 
-  function register(options) {
-    if (registered.has(options.root)) return;
-    registered.add(options.root);
-    document.addEventListener('keydown', event => {
-      if (event.repeat || !event.altKey || event.ctrlKey || event.shiftKey ||
-          event.metaKey || event.code !== options.key) return;
-      event.preventDefault();
-      event.stopPropagation();
-      openLauncher(options);
-    }, true);
-  }
+  document.addEventListener('keydown', event => {
+    if (event.repeat || !event.altKey || event.ctrlKey || event.shiftKey ||
+        event.metaKey || event.code !== 'KeyL') return;
+    event.preventDefault();
+    event.stopPropagation();
+    void openLauncher();
+  }, true);
 
-  window[GLOBAL] = Object.freeze({ register });
+  window[GLOBAL] = Object.freeze({ open: openLauncher });
 })();

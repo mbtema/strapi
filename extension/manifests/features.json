@@ -14,21 +14,9 @@
       "enabled": true
     },
     {
-      "id": "launcher-runtime",
-      "path": "features/launcher-runtime.js",
-      "version": "1.1.0",
-      "enabled": true
-    },
-    {
-      "id": "tools-launcher",
-      "path": "features/tools-launcher.js",
-      "version": "1.18.0",
-      "enabled": true
-    },
-    {
-      "id": "workflows-launcher",
-      "path": "features/workflows-launcher.js",
-      "version": "1.2.0",
+      "id": "launcher",
+      "path": "features/launcher.js",
+      "version": "2.0.0",
       "enabled": true
     }
   ]

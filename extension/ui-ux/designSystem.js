@@ -784,8 +784,7 @@
             padding-top:var(--tm-ds-space4);border-top:1px solid var(--tm-ds-neutral200)
         }
 
-        [data-tm-tool-dialog][data-tm-launcher="tools"],
-        [data-tm-tool-dialog][data-tm-launcher="workflows"]{
+        [data-tm-tool-dialog][data-tm-launcher="unified"]{
             width:min(800px,calc(100vw - 48px));
             padding:var(--tm-ds-space5);border-radius:6px;
             background:var(--tm-ds-neutral100)
