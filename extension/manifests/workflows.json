@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "workflows": [
     {
-      "file": "sync/categories.js",
+      "file": "sync/products.js",
       "group": "sync"
     },
     {
@@ -10,7 +10,7 @@
       "group": "sync"
     },
     {
-      "file": "sync/products.js",
+      "file": "sync/categories.js",
       "group": "sync"
     },
     {
