@@ -6,7 +6,15 @@
   const PRODUCT_UID = 'api::product.product';
   const BRAND_UID = 'api::brand.brand';
   const FIELDS = ['parent', 'categories', 'product', 'products', 'brand', 'top_brands'];
-  const CONTENT_FIELDS = ['active', 'custom', 'filters_app'];
+  const VALUES = { active: 'boolean', custom: 'boolean', sortOrder: 'integer', title: 'string', showProducts: 'boolean', preview_picture: 'media' };
+  const PROTECTED = { name: 'string', description: 'text', seo_name: 'string', largeImage_app: 'media', largeImage: 'media',
+    brandZoneBanners: 'component', customName: 'string', menu_banner: 'media', pictures: 'media', dynamic: 'dynamiczone' };
+  const EXCLUDED = { slug: 'uid', bitrix_id: 'integer', detail_picture: 'media', detail_available_from: 'datetime', previewImage_app: 'media', code: 'string', key: 'string' };
+  const CONTENT_FIELDS = [...Object.keys(VALUES), 'filters_app', 'productsLabelFilter'];
+  const SYSTEM = new Set(['id', 'documentId', 'locale', 'status', 'createdAt', 'updatedAt', 'publishedAt', 'createdBy', 'updatedBy', 'localizations', '__pivot']);
+  const LABEL_UID = 'category-filters.category-products-label-filter-item';
+  class RecordBlocked extends Error {}
+  class RelationAnomaly extends RecordBlocked {}
   const FILTER_TYPES = new Set([
     'category-filters.boolean-filter-app',
     'category-filters.dropdown-filter-app',
@@ -22,7 +30,7 @@
     top_brands: BRAND_UID
   };
   const INTEGRITY_IGNORE = {
-    [UID]: new Set(['key']),
+    [UID]: new Set(Object.keys(EXCLUDED)),
     [PRODUCT_UID]: new Set(['InStock', 'inStock'])
   };
   const PAGE_SIZE = 100;
@@ -44,70 +52,152 @@
     return canonical(a) === canonical(b);
   }
 
-  function contentSchema(schema, components) {
+  function ensure(condition, reason) {
+    if (!condition) throw Error(reason);
+  }
+
+  function contentSchema(schema, components, schemas) {
     const attrs = schema?.attributes;
-    if (attrs?.active?.type !== 'boolean' || attrs?.custom?.type !== 'boolean' ||
-        attrs?.filters_app?.type !== 'dynamiczone' ||
-        !Array.isArray(attrs.filters_app.components) ||
-        ![...FILTER_TYPES].every(uid => attrs.filters_app.components.includes(uid)) ||
-        ![...FILTER_COMPONENTS].every(uid => components.get(uid)?.attributes))
-      throw Error('Изменилась схема синхронизируемых полей Category');
+    ensure(attrs && schema.pluginOptions?.i18n?.localized === true && schema.options?.draftAndPublish === true, 'Изменилась схема Category');
+    const expected = { ...VALUES, ...PROTECTED, ...EXCLUDED, filters_app: 'dynamiczone', productsLabelFilter: 'component' };
+    const known = new Set([...Object.keys(expected), ...FIELDS]);
+    const unknown = Object.keys(attrs).filter(name => !SYSTEM.has(name) && !known.has(name));
+    ensure(!unknown.length, 'Новые поля Category требуют согласования: ' + unknown.join(', '));
+    for (const [name, type] of Object.entries(expected)) {
+      ensure(attrs[name]?.type === type, 'Изменилась схема Category.' + name);
+      if (type === 'media') ensure(attrs[name].multiple === ['pictures', 'detail_picture'].includes(name), 'Изменилась кардинальность Category.' + name);
+    }
+    ensure(attrs.title.required === true && attrs.title.pluginOptions?.i18n?.localized !== true, 'Изменилась схема Category.title');
+    ensure(attrs.productsLabelFilter.component === LABEL_UID && attrs.productsLabelFilter.repeatable === true &&
+      attrs.brandZoneBanners.component === 'sections.brand-zone-banners' && attrs.brandZoneBanners.repeatable === true,
+      'Изменилась схема компонентов Category');
+    ensure(sameContent([...attrs.filters_app.components].sort(), [...FILTER_TYPES, 'category-filters.boolean-filter-web'].sort()), 'Изменилась схема filters_app');
+    const componentContract = {
+      'category-filters.boolean-filter-app': { key: 'string', name: 'string', type: 'enumeration', subtype: 'enumeration', enabled: 'boolean', isSelected: 'boolean' },
+      'category-filters.dropdown-filter-app': { key: 'string', name: 'string', type: 'enumeration', items: 'component' },
+      'category-filters.price-filter': { type: 'enumeration', subtype: 'enumeration', value: 'component' },
+      'common.common-price': { amount: 'integer', currency: 'enumeration', denominator: 'integer' },
+      [LABEL_UID]: { code: 'enumeration', sortOrder: 'integer', title: 'string' }
+    };
+    for (const [uid, fields] of Object.entries(componentContract)) {
+      const defs = components.get(uid)?.attributes;
+      ensure(defs && sameContent(Object.keys(defs).filter(name => !SYSTEM.has(name)).sort(), Object.keys(fields).sort()) &&
+        Object.entries(fields).every(([name, type]) => defs[name].type === type), 'Изменилась схема компонента ' + uid);
+    }
+    const items = components.get('category-filters.dropdown-filter-app').attributes.items;
+    const value = components.get('category-filters.price-filter').attributes.value;
+    ensure(items.repeatable === true && items.component === 'category-filters.boolean-filter-app' &&
+      value.repeatable === false && value.component === 'common.common-price', 'Изменилась вложенная схема filters_app');
+    const expectedRelations = {
+      parent: ['manyToOne', 'inversedBy', 'categories'], categories: ['oneToMany', 'mappedBy', 'parent'],
+      product: ['manyToMany', 'mappedBy', 'categories'], products: ['oneToMany', 'mappedBy', 'category'],
+      brand: ['manyToOne', 'inversedBy', 'categories'], top_brands: ['oneToMany', 'mappedBy', 'category']
+    };
+    for (const [field, [relation, side, opposite]] of Object.entries(expectedRelations)) {
+      const def = attrs[field], target = schemas.get(TARGET_UID[field]);
+      ensure(def?.type === 'relation' && def.target === TARGET_UID[field] && def.relation === relation &&
+        def[side] === opposite && target?.pluginOptions?.i18n?.localized === true, 'Изменилась схема Category.' + field);
+    }
   }
 
   function contentOf(row, components) {
-    function need(condition, message) {
-      if (!condition) throw Error(message);
+    function need(condition, reason) {
+      if (!condition) throw new RecordBlocked(reason);
     }
-
+    function scalar(def, value, label) {
+      need(value !== undefined && (value === null ? !def.required :
+        def.type === 'boolean' ? typeof value === 'boolean' :
+        def.type === 'integer' ? Number.isSafeInteger(value) :
+        def.type === 'enumeration' ? def.enum?.includes(value) : typeof value === 'string' && (!def.required || value.trim().length > 0)),
+        'Некорректное значение ' + label);
+      return value;
+    }
     function component(uid, raw, path) {
-      need(FILTER_COMPONENTS.has(uid), 'Неподдерживаемый компонент ' + uid + ': ' + path);
+      need(FILTER_COMPONENTS.has(uid) || uid === LABEL_UID, 'Неподдерживаемый компонент ' + uid + ': ' + path);
       need(raw && typeof raw === 'object' && !Array.isArray(raw), 'Некорректный компонент ' + path);
-      const schema = components.get(uid);
-      need(schema?.attributes, 'Нет схемы компонента ' + uid);
       const result = {};
-      for (const [key, def] of Object.entries(schema.attributes)) {
-        if (key === 'id') continue;
+      for (const [key, def] of Object.entries(components.get(uid).attributes)) {
+        if (SYSTEM.has(key)) continue;
         const value = raw[key], label = path + '.' + key;
-        need(value !== undefined, 'Нет поля ' + label);
-        if (def.type === 'component') {
-          need(FILTER_COMPONENTS.has(def.component), 'Неподдерживаемый компонент ' + label);
-          if (value === null) result[key] = null;
-          else if (def.repeatable) {
-            need(Array.isArray(value), 'Некорректный массив ' + label);
-            result[key] = value.map((item, index) => component(def.component, item, label + '[' + index + ']'));
-          } else result[key] = component(def.component, value, label);
-          continue;
-        }
-        need(['string', 'enumeration', 'integer', 'boolean'].includes(def.type),
-          'Неподдерживаемый тип поля ' + label + ': ' + def.type);
-        need(value === null ? !def.required :
-          def.type === 'boolean' ? typeof value === 'boolean' :
-          def.type === 'integer' ? Number.isSafeInteger(value) :
-          def.type === 'enumeration' ? typeof value === 'string' && def.enum?.includes(value) :
-          typeof value === 'string', 'Некорректное значение ' + label);
-        result[key] = value;
+        if (def.type !== 'component') result[key] = scalar(def, value, label);
+        else if (value === null) result[key] = null;
+        else if (def.repeatable) {
+          need(Array.isArray(value), 'Некорректный массив ' + label);
+          result[key] = value.map((item, index) => component(def.component, item, label + '[' + index + ']'));
+        } else result[key] = component(def.component, value, label);
       }
       return result;
     }
-
     const result = {};
-    for (const name of ['active', 'custom']) {
-      need(row[name] === null || typeof row[name] === 'boolean', 'Некорректное значение ' + name);
-      result[name] = row[name];
+    for (const [name, type] of Object.entries(VALUES)) {
+      if (type === 'media') {
+        const id = Number.isSafeInteger(row[name]) ? row[name] : row[name]?.id;
+        need(row[name] === null || Number.isSafeInteger(id) && id > 0, 'Некорректное media ' + name);
+        result[name] = row[name] === null ? null : id;
+      } else result[name] = scalar({ type, required: name === 'title' }, row[name], name);
     }
     need(Array.isArray(row.filters_app), 'Некорректная Dynamic Zone filters_app');
     result.filters_app = row.filters_app.map((item, index) => {
-      const uid = item?.__component;
-      need(FILTER_TYPES.has(uid), 'Неподдерживаемый компонент filters_app: ' + uid);
-      return { __component: uid, ...component(uid, item, 'filters_app[' + index + ']') };
+      need(FILTER_TYPES.has(item?.__component), 'Неподдерживаемый компонент filters_app: ' + item?.__component);
+      return { __component: item.__component, ...component(item.__component, item, 'filters_app[' + index + ']') };
     });
+    need(Array.isArray(row.productsLabelFilter), 'Некорректный productsLabelFilter');
+    result.productsLabelFilter = row.productsLabelFilter.map((item, index) => component(LABEL_UID, item, 'productsLabelFilter[' + index + ']'));
     return result;
+  }
+
+  function indexBy(items, identify, label) {
+    const result = new Map();
+    for (const item of items) {
+      const key = identify(item);
+      if (typeof key !== 'string' || !key.trim() || result.has(key))
+        throw new RecordBlocked('Пустой или повторяющийся идентификатор ' + label + ': ' + key);
+      result.set(key, item);
+    }
+    return result;
+  }
+
+  function filterKey(item) {
+    return item.__component === 'category-filters.price-filter' ? 'price:' + item.subtype : 'key:' + (item.key || '');
+  }
+
+  function namedFilters(items, locale) {
+    indexBy(items, filterKey, locale + ' filters_app');
+    return indexBy(items.flatMap(item => [
+      ...(item.__component === 'category-filters.price-filter' ? [] : [item]),
+      ...(item.items || []).map(child => ({ ...child, __component: 'category-filters.boolean-filter-app' }))
+    ]), item => item.key, locale + ' filters_app.key');
+  }
+
+  function mergeContent(source, target) {
+    namedFilters(source.filters_app, 'RU');
+    const names = namedFilters(target.filters_app, 'KK');
+    function translated(item, type) {
+      const old = names.get(item.key);
+      if (old && old.__component !== type)
+        throw new RecordBlocked('Изменился тип filters_app: ' + item.key);
+      return old ? { ...item, name: old.name } : { ...item };
+    }
+    const filters = source.filters_app.map(item => {
+      if (item.__component === 'category-filters.price-filter') return item;
+      const merged = translated(item, item.__component);
+      if (Array.isArray(item.items))
+        merged.items = item.items.map(child => translated(child, 'category-filters.boolean-filter-app'));
+      return merged;
+    });
+    indexBy(source.productsLabelFilter, item => item.code, 'RU productsLabelFilter');
+    const labels = indexBy(target.productsLabelFilter, item => item.code, 'KK productsLabelFilter');
+    return { ...source, filters_app: filters, productsLabelFilter: source.productsLabelFilter.map(item => {
+      const old = labels.get(item.code);
+      return old ? { ...item, title: old.title } : item;
+    }) };
   }
 
   function contentDelta(ru, kk, components) {
     const source = contentOf(ru, components), target = contentOf(kk, components);
-    return Object.fromEntries(CONTENT_FIELDS.filter(name => !sameContent(source[name], target[name]))
-      .map(name => [name, source[name]]));
+    const desired = mergeContent(source, target);
+    return Object.fromEntries(CONTENT_FIELDS.filter(name => !sameContent(desired[name], target[name]))
+      .map(name => [name, desired[name]]));
   }
 
   async function normalize(categoryId, bulk = false) {
@@ -213,7 +303,7 @@
       if (data === null) return null;
       const row = data?.data;
       if (optional && (!row || !Object.keys(row).length)) return null;
-      ensure(row && row.documentId === id && row.locale === locale,
+      ensure(row && row.documentId === id && row.locale === locale && Number.isSafeInteger(row.id) && row.id > 0,
         'Неверный ответ ' + uid + '/' + id + '/' + locale + '/' + status);
       if (status === 'published' && !row.publishedAt) return null;
       return row;
@@ -233,6 +323,7 @@
         const data = await request('GET', base + '?' + params);
         const pagination = data?.pagination;
         ensure(Array.isArray(data?.results) &&
+          (pagination?.page == null || Number(pagination.page) === page) &&
           Number.isSafeInteger(pagination?.total) && pagination.total >= 0 &&
           Number.isSafeInteger(pagination?.pageCount) && pagination.pageCount >= 0,
           'Некорректная пагинация ' + field + '/' + id);
@@ -244,17 +335,19 @@
           'Пагинация изменилась ' + field + '/' + id);
         for (const item of data.results) {
           ensure(typeof item?.documentId === 'string' && item.documentId &&
-            Number.isSafeInteger(item.id) && item.id > 0 &&
-            (!item.locale || item.locale === locale) &&
-            !unique.has(item.documentId), 'Некорректная связь ' + field + '/' + id);
+            Number.isSafeInteger(item.id) && item.id > 0, 'Некорректная связь ' + field + '/' + id);
+          if (item.locale !== locale || unique.has(item.documentId))
+            throw new RelationAnomaly('Дубль или неверная локаль: ' + locale + '/' + status + '/' + field + '/' + item.documentId + ' (id=' + item.id + ', locale=' + item.locale + ')');
           unique.add(item.documentId);
           result.push({ documentId: item.documentId, id: item.id, locale });
         }
         if (page >= pageCount) break;
         ensure(data.results.length > 0, 'Пустая промежуточная страница ' + field);
       }
-      ensure(result.length === total && (count == null || result.length === count),
-        'Неполный набор связей ' + field + '/' + id);
+      ensure(result.length === total, 'Неполный набор связей ' + field + '/' + id);
+      if (uid === UID && ['parent', 'brand'].includes(field) && result.length > 1)
+        throw new RelationAnomaly('Несколько to-one связей: ' + locale + '/' + status + '/' + field);
+      ensure(count == null || result.length === count, 'Расхождение count связей ' + field + '/' + id);
       return result.sort((a, b) => a.documentId.localeCompare(b.documentId));
     }
 
@@ -267,9 +360,9 @@
     }
 
     async function rootSnapshot() {
-      const ru = await detail(UID, categoryId, 'ru');
+      const ru = await detail(UID, categoryId, 'ru', 'draft', true);
       const kk = await detail(UID, categoryId, 'kk', 'draft', true);
-      ensure(kk, 'У Category ' + categoryId + ' отсутствует KK-локаль. Синхронизация остановлена без записей');
+      if (!ru || !kk) throw new RecordBlocked('Отсутствует RU или KK Category');
       const ruLinks = {}, kkLinks = {};
       for (const field of FIELDS) {
         ruLinks[field] = await links(UID, categoryId, field, 'ru', ru);
@@ -340,7 +433,7 @@
       if (def.type === 'relation') {
         const count = raw?.count ?? (Array.isArray(raw) ? raw.length : raw?.documentId ? 1 : 0);
         if (!forWrite) return raw;
-        ensure(count === 0, 'Неподдерживаемая вложенная связь ' + label);
+        if (count !== 0) throw new RecordBlocked('Неподдерживаемая вложенная связь ' + label);
         return { connect: [], disconnect: [] };
       }
       ensure([
@@ -402,7 +495,7 @@
       for (const part of parts.data) components.set(part.uid, part);
       categorySchema = schemas.get(UID);
       ensure(categorySchema?.attributes, 'Нет схемы Category');
-      contentSchema(categorySchema, components);
+      contentSchema(categorySchema, components, schemas);
       const expected = {
         parent: ['manyToOne', 'inversedBy', 'categories'],
         categories: ['oneToMany', 'mappedBy', 'parent'],
@@ -472,7 +565,7 @@
     }
 
     function downloadIntegrity() {
-      if (!report.integrityDiffs.length) return;
+      if (!report.integrityDiffs.length && !report.pending) return;
       const data = {
         categoryId, status: report.status, pending: report.pending,
         differences: report.integrityDiffs, ignoredDifferences: report.ignoredIntegrityDiffs,
@@ -588,14 +681,17 @@
       const before = await snapshot(UID, categoryId, FIELDS);
       for (const locale of ['ru', 'kk']) {
         const draft = before[locale + '/draft'];
-        ensure(draft && same(draft.fields, fields(root[locale])) &&
-          FIELDS.every(field => same(draft.relations[field], idsOf(root[locale + 'Links'][field]))),
+        ensure(draft && FIELDS.every(field => same(draft.relations[field], idsOf(root[locale + 'Links'][field]))),
           'Category изменилась после расчёта плана: ' + locale);
+        checkIntegrity('Перед Publish', UID, categoryId, FIELDS,
+          locale === 'ru' ? fields(root[locale]) : null, locale === 'ru' ? draft.fields : null,
+          locale === 'kk' ? fields(root[locale]) : null, locale === 'kk' ? draft.fields : null);
       }
       const kk = before['kk/draft'];
       const payload = { ...publishPayload(kk.row), ...delta, ...content };
       const path = '/content-manager/collection-types/' + UID + '/' +
         encodeURIComponent(categoryId) + '/actions/publish?locale=kk';
+      if (window.categoryRelationsStop === true) throw new RecordBlocked('Остановлено до записи');
       report.pending = { stage: 'publish', uid: UID, id: categoryId, expected: desired, content };
       await request('POST', path, payload);
       const after = await snapshot(UID, categoryId, FIELDS);
@@ -675,8 +771,7 @@
         const targetUid = TARGET_UID[field];
         const current = names(root.kkLinks[field]);
         if (field === 'products') {
-          ensure(root.ruLinks.products.length === 0,
-            'RU Category.products не пусто: сначала требуется восстановить legacy-нормализацию RU');
+          if (root.ruLinks.products.length) throw new RecordBlocked('RU Category.products не пусто');
         }
         for (const item of field === 'products' ? [] : root.ruLinks[field]) {
           if (current.has(item.documentId)) {
@@ -700,12 +795,11 @@
       console.table(Object.entries(report.plan).map(([field, values]) => ({
         field, ...values
       })));
-      if (report.skipped.length) console.table(report.skipped);
+      if (report.skipped.length) { console.table(report.skipped); report.status = 'partial'; return report; }
 
       const changes = Object.values(report.plan)
         .reduce((total, item) => total + item.add + item.disconnect, 0) + Object.keys(content).length;
-      const existingPublication = await detail(UID, categoryId, 'kk', 'published', true);
-      if (!changes && existingPublication && root.kk.status !== 'modified') {
+      if (!changes) {
         report.status = report.skipped.length ? 'partial' : 'completed';
       } else if (!bulk && !confirm(
         'Category ' + categoryId + '\n' +
@@ -723,12 +817,18 @@
         const { delta, affected } = await prepareChanges(root, desired);
         await captureTargets(affected);
         await publishCategory(root, desired, delta, affected, content);
-        report.status = report.skipped.length ? 'partial' : 'completed';
+        report.status = report.unpublishedRelations.length ? 'partial' : 'completed';
       }
     } catch (error) {
-      report.status = 'stopped';
-      report.errors.push(error.message);
-      console.error(TAG, 'ОСТАНОВЛЕНО:', error.message, 'documentId:', categoryId);
+      if (error instanceof RecordBlocked && !report.pending && !report.counters.POST && !report.integrityDiffs.length) {
+        report.status = 'partial';
+        report.skipped.push({ field: '$record', documentId: categoryId, reason: error.message });
+        console.warn(TAG, categoryId, error.message);
+      } else {
+        report.status = 'stopped';
+        report.errors.push(error.message);
+        console.error(TAG, 'ОСТАНОВЛЕНО:', error.message, 'documentId:', categoryId);
+      }
     } finally {
       report.finishedAt = new Date().toISOString();
       try { downloadIntegrity(); }
@@ -751,6 +851,7 @@
     return {
       documentId: report.categoryId, status: report.status,
       ...totals, skipped: report.skipped.length, published: report.published.length,
+      warnings: report.ignoredIntegrityDiffs.reduce((sum, item) => sum + item.differences.length, 0), integrityErrors: report.integrityDiffs.length,
       updatedFields: report.updatedFields.join(', '),
       comment: [
         ...report.errors,
@@ -765,7 +866,7 @@
   }
 
   function downloadResults(batch) {
-    const columns = ['documentId', 'status', 'added', 'removed', 'skipped', 'published', 'comment', 'updatedFields'];
+    const columns = ['documentId', 'status', 'added', 'removed', 'skipped', 'published', 'comment', 'updatedFields', 'warnings', 'integrityErrors'];
     const cell = value => {
       let text = String(value ?? '');
       if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
@@ -784,11 +885,7 @@
   }
 
   function fatalReport(report) {
-    return !!report.pending || (report.status === 'stopped' && (
-      report.counters.PUT > 0 || report.counters.POST > 0 ||
-      report.errors.some(message =>
-        /HTTP (401|403|429|5\d\d)\b|network |Нет Admin jwtToken|схем[аы]|Не удалось прочитать схемы|Некорректный JSON/i.test(message))
-    ));
+    return !!report.pending || report.status === 'stopped';
   }
 
   async function runBatch(ids, onProgress) {
@@ -797,6 +894,7 @@
       rows: ids.map(documentId => ({ documentId, status: 'pending' })), reports: []
     };
     window.categoryRelationsBatchReport = batch;
+    let pilotPassed = false;
     try {
       for (let i = 0; i < ids.length; i++) {
         if (window.categoryRelationsStop === true) {
@@ -812,6 +910,12 @@
           break;
         }
         onProgress(batch, i + 1, '');
+        if (report.published.length && !pilotPassed) {
+          pilotPassed = true;
+          if (i + 1 < ids.length && !confirm('Контрольная запись опубликована и проверена. Продолжить остальные ' + (ids.length - i - 1) + '?')) {
+            batch.status = 'stopped'; break;
+          }
+        }
         if (i + 1 < ids.length)
           await new Promise(resolve => setTimeout(resolve, 350));
       }
@@ -830,44 +934,15 @@
 
   async function scanCategories(render, report) {
     const CATEGORY_LIMIT = 5;
-    const REQUEST_LIMIT = 10;
-    let components, failure = null, active = 0;
+    const MIN_GET = 2, MAX_GET = 4;
+    let components, failure = null, active = 0, limit = MAX_GET, stable = 0, cooldown = 0, timer = null;
     const queue = [];
-
-    function fail(error) {
-      if (!failure) failure = error;
-    }
-
-    async function parallel(promises) {
-      const results = await Promise.allSettled(promises.map(promise =>
-        Promise.resolve(promise).catch(error => {
-          fail(error);
-          throw error;
-        })));
-      const rejected = results.find(result => result.status === 'rejected');
-      if (rejected) throw failure || rejected.reason;
-      return results.map(result => result.value);
-    }
-
-    async function acquire() {
-      if (active < REQUEST_LIMIT) active++;
-      else await new Promise(resolve => queue.push(resolve));
-    }
-
-    function release() {
-      const next = queue.shift();
-      if (next) next();
-      else active--;
-    }
-    function ensure(value, message) {
-      if (!value) throw Error(message);
-    }
-
+    const started = Date.now();
+    report.performance = { initialLimit: limit, currentLimit: limit, peakLimit: limit, peakActive: 0, retries: 0, reductions: 0, increases: 0, elapsedMs: 0 };
     function guard() {
       if (failure) throw failure;
       if (window.categoryRelationsStop === true) throw Error('Остановлено пользователем');
     }
-
     function token() {
       let value = localStorage.getItem('jwtToken');
       try { value = JSON.parse(value); } catch {}
@@ -875,25 +950,106 @@
       return value.trim().replace(/^Bearer\s+/i, '');
     }
 
-    async function get(path, optional = false) {
-      guard();
-      await acquire();
-      try {
-        guard();
-        report.requests++;
-        const response = await fetch(path, {
-          method: 'GET', cache: 'no-store', credentials: 'include',
-          headers: { Authorization: 'Bearer ' + token(), Accept: 'application/json' }
-        });
-        if (optional && response.status === 404) return null;
-        ensure(response.ok, 'HTTP ' + response.status + ': ' + path);
-        return await response.json();
-      } catch (error) {
-        fail(error);
-        throw error;
-      } finally {
-        release();
+    function pump() {
+      if (failure || window.categoryRelationsStop === true) {
+        if (timer !== null) { clearTimeout(timer); timer = null; }
+        const error = failure || Error('Остановлено пользователем');
+        while (queue.length) queue.shift().reject(error);
+        return;
       }
+      if (!queue.length) return;
+      if (Date.now() < cooldown) {
+        if (timer === null) timer = setTimeout(() => { timer = null; pump(); }, Math.max(1, cooldown - Date.now()));
+        return;
+      }
+      while (active < limit && queue.length) {
+        active++;
+        report.performance.peakActive = Math.max(report.performance.peakActive, active);
+        queue.shift().resolve();
+      }
+    }
+
+    function acquire() {
+      guard();
+      return new Promise((resolve, reject) => {
+        queue.push({ resolve, reject });
+        pump();
+      });
+    }
+
+    function changeLimit(next) {
+      if (next === limit) return;
+      report.performance[next < limit ? 'reductions' : 'increases']++;
+      limit = next;
+      report.performance.currentLimit = limit;
+      report.performance.peakLimit = Math.max(report.performance.peakLimit, limit);
+    }
+
+    function reduce(delay) {
+      stable = 0;
+      changeLimit(Math.max(MIN_GET, Math.floor(limit / 2)));
+      cooldown = Math.max(cooldown, Date.now() + delay);
+    }
+
+    function success() {
+      if (Date.now() < cooldown || limit === MAX_GET) return;
+      if (++stable >= 20) {
+        changeLimit(Math.min(MAX_GET, limit + 2));
+        stable = 0;
+      }
+    }
+
+    async function get(path, optional = false) {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await acquire();
+        let retry = false;
+        try {
+          guard();
+          report.requests++;
+          let response;
+          try {
+            response = await fetch(path, {
+              method: 'GET', cache: 'no-store', credentials: 'include',
+              headers: { Authorization: 'Bearer ' + token(), Accept: 'application/json' }
+            });
+          } catch (error) {
+            if (attempt === 3) throw error;
+            reduce(attempt * 600);
+            retry = true;
+          }
+          if (response) {
+            if (optional && response.status === 404) { success(); return null; }
+            if (response.ok) {
+              const data = await response.json();
+              success();
+              return data;
+            }
+            if (attempt < 3 && [408, 429, 500, 502, 503, 504].includes(response.status)) {
+              reduce(attempt * 600);
+              retry = true;
+            } else throw Error('HTTP ' + response.status + ': ' + path);
+          }
+        } finally {
+          active--;
+          pump();
+        }
+        ensure(retry, 'Не удалось выполнить GET: ' + path);
+        report.performance.retries++;
+        guard();
+      }
+    }
+
+    async function settled(promises) {
+      const results = await Promise.allSettled(promises);
+      const rejected = results.filter(item => item.status === 'rejected');
+      if (rejected.length) throw (rejected.find(item => !(item.reason instanceof RecordBlocked)) || rejected[0]).reason;
+      return results.map(item => item.value);
+    }
+
+    function fail(error) {
+      failure ||= error;
+      pump();
+      return failure;
     }
 
     async function readPages(path, params, validate, expectedCount = null, onPage = () => {}) {
@@ -961,12 +1117,18 @@
 
     async function links(id, field, locale, count) {
       if (count === 0) return [];
-      return readPages('/content-manager/relations/' + UID + '/' +
+      const seen = new Set();
+      const rows = await readPages('/content-manager/relations/' + UID + '/' +
         encodeURIComponent(id) + '/' + field, { locale, status: 'draft' }, row => {
-        ensure(Number.isSafeInteger(row?.id) && row.id > 0 &&
-          (!row.locale || row.locale === locale), 'Неверная relation: ' + id + '/' + field);
+        ensure(Number.isSafeInteger(row?.id) && row.id > 0 && /^[a-zA-Z0-9]+$/.test(row.documentId || ''), 'Неверная relation: ' + id + '/' + field);
+        if (row.locale !== locale || seen.has(row.documentId))
+          throw new RelationAnomaly('Дубль или неверная локаль: ' + locale + '/' + field + '/' + row.documentId + ' (id=' + row.id + ', locale=' + row.locale + ')');
+        seen.add(row.documentId);
         return row.documentId;
       }, count);
+      if (['parent', 'brand'].includes(field) && rows.length > 1)
+        throw new RelationAnomaly('Несколько to-one связей: ' + locale + '/' + field);
+      return rows;
     }
 
     function diff(ru, kk) {
@@ -978,19 +1140,19 @@
     }
 
     async function inspect(id) {
-      const [ru, kk] = await parallel([detail(id, 'ru'), detail(id, 'kk')]);
+      const [ru, kk] = await settled([detail(id, 'ru'), detail(id, 'kk')]);
       if (!kk) return { blocked: 'Отсутствует KK Category' };
       if (ru.products.count > 0) return { blocked: 'RU products не пусто' };
       let content;
       try { content = contentDelta(ru, kk, components); }
-      catch (error) { return { blocked: error.message }; }
+      catch (error) { if (!(error instanceof RecordBlocked)) throw error; return { blocked: error.message }; }
       const current = contentOf(kk, components);
       const changes = Object.fromEntries(Object.keys(content).map(name => [name, {
         kind: 'content', before: current[name], after: content[name]
       }]));
-      const deltas = await parallel(FIELDS.map(async field => {
+      const deltas = await settled(FIELDS.map(async field => {
         guard();
-        const [source, target] = await parallel([
+        const [source, target] = await settled([
           links(id, field, 'ru', ru[field].count),
           links(id, field, 'kk', kk[field].count)
         ]);
@@ -1023,32 +1185,43 @@
             report.checked++;
             render('Проверка Category', id);
           } catch (error) {
+            if (error instanceof RecordBlocked) {
+              report.blocked.push({ documentId: id, reason: error.message });
+              report.checked++;
+              render('Проверка Category', id);
+              continue;
+            }
             fail(error);
             throw error;
           }
         }
       }
       try {
-        await parallel(Array.from({ length: Math.min(CATEGORY_LIMIT, ids.length) }, () => worker()));
+        await settled(Array.from({ length: Math.min(CATEGORY_LIMIT, ids.length) }, () => worker()));
       } finally {
         const byPosition = (a, b) => positions.get(a.documentId) - positions.get(b.documentId);
         report.differences.sort(byPosition);
         report.blocked.sort(byPosition);
       }
       guard();
-      ensure(report.checked === report.total, 'Обход не завершён');
+      ensure(report.checked === report.total && report.matched + report.differences.length + report.blocked.length === report.total, 'Обход не завершён');
       report.status = 'completed';
     }
 
 
-    const [types, parts] = await parallel([
-      get('/content-manager/content-types'), get('/content-manager/components')
-    ]);
-    ensure(Array.isArray(types?.data) && Array.isArray(parts?.data), 'Не удалось прочитать схемы CMS');
-    components = new Map(parts.data.map(part => [part.uid, part]));
-    contentSchema(types.data.find(type => type.uid === UID), components);
-    await scan(render);
-    return report;
+    try {
+      const [types, parts] = await settled([
+        get('/content-manager/content-types'), get('/content-manager/components')
+      ]);
+      ensure(Array.isArray(types?.data) && Array.isArray(parts?.data), 'Не удалось прочитать схемы CMS');
+      components = new Map(parts.data.map(part => [part.uid, part]));
+      contentSchema(types.data.find(type => type.uid === UID), components, new Map(types.data.map(type => [type.uid, type])));
+      await scan(render);
+      return report;
+    } finally {
+      report.performance.elapsedMs = Date.now() - started;
+      if (timer !== null) clearTimeout(timer);
+    }
   }
 
   function newScanReport() {
@@ -1090,12 +1263,12 @@
 
   const workflow = {
     status: 'running', stage: 'config', startedAt: new Date().toISOString(),
-    finishedAt: null, config: newScanReport(), batch: null, audit: null, errors: []
+    finishedAt: null, config: newScanReport(), batch: null, errors: []
   };
   window.categoryRelationsWorkflowReport = workflow;
   window.categoryRelationsConfigReport = workflow.config;
   window.categoryRelationsBatchReport = null;
-  let ui, stop, save, auditSave, configSave, ready;
+  let ui, stop, save, configSave, ready;
   let lastLog = -Infinity, lastPhase = '';
 
   function render(phase, done, total, detail = '') {
@@ -1136,16 +1309,14 @@
   }
 
   function finishSummary() {
-    const config = workflow.config, audit = workflow.audit, batch = workflow.batch;
-    const checked = audit?.status === 'completed' ? audit : config;
+    const config = workflow.config, batch = workflow.batch;
+    const checked = config;
     const detail = [
       'К синхронизации: ' + config.differences.length,
       ...(batch ? ['Обработано: ' + batch.reports.length + ' · Успешно: ' +
         batch.rows.filter(row => row.status === 'completed').length] : []),
-      ...(audit?.status === 'completed' ? ['Осталось расхождений: ' + audit.differences.length] : []),
       'Исключения проверки: ' + checked.blocked.length,
-      ...(workflow.errors.length ? ['Ошибка. Подробнее в Console'] : []),
-      ...(batch && audit?.status !== 'completed' ? ['Итоговый аудит не завершён'] : [])
+      ...(workflow.errors.length ? ['Ошибка. Подробнее в Console'] : [])
     ].join('\n');
     const labels = {
       completed: 'Синхронизация завершена',
@@ -1187,15 +1358,6 @@
     });
   }
 
-  function auditReport() {
-    return workflow.audit?.status === 'completed' ? workflow.audit : workflow.config;
-  }
-
-  function saveAudit() {
-    const report = auditReport();
-    exportAudit(report, report === workflow.audit ? 'category-relations-audit.csv' : 'category-relations-config-review.csv');
-  }
-
   try {
     ui = designSystem.createToolStatus('sync/categories.js');
     stop = ui.button('Остановить');
@@ -1205,15 +1367,13 @@
     configSave.hidden = ready.hidden = true;
     configSave.onclick = saveConfig;
     save = ui.button('Скачать отчёт CSV');
-    auditSave = ui.button('Скачать исключения');
-    save.hidden = auditSave.hidden = true;
+    save.hidden = true;
     stop.onclick = () => {
       window.categoryRelationsStop = true;
       stop.disabled = true;
       stop.textContent = 'Остановка…';
     };
     save.onclick = () => { if (workflow.batch) downloadResults(workflow.batch); };
-    auditSave.onclick = saveAudit;
     ui.open();
     await runScan(workflow.config, 'Конфигурация');
     configSave.hidden = false;
@@ -1223,6 +1383,9 @@
       workflow.status = 'stopped';
     } else if (!ids.length) {
       workflow.status = workflow.config.blocked.length ? 'partial' : 'completed';
+      workflow.batch = { status: workflow.status, rows: [], reports: [] };
+      window.categoryRelationsBatchReport = workflow.batch;
+      downloadResults(workflow.batch);
     } else if (!await waitForReady()) {
       workflow.status = 'cancelled';
     } else {
@@ -1231,11 +1394,7 @@
       if (workflow.batch.status === 'stopped' || window.categoryRelationsStop === true) {
         workflow.status = 'stopped';
       } else {
-        workflow.stage = 'audit';
-        workflow.audit = newScanReport();
-        await runScan(workflow.audit, 'Итоговый аудит');
-        workflow.status = workflow.batch.status === 'completed' &&
-          !workflow.audit.differences.length && !workflow.audit.blocked.length ? 'completed' : 'partial';
+        workflow.status = workflow.batch.status === 'completed' && !workflow.config.blocked.length ? 'completed' : 'partial';
       }
     }
   } catch (error) {
@@ -1249,14 +1408,7 @@
       if (ui && stop) {
         finishSummary();
         save.hidden = !workflow.batch;
-        const report = auditReport();
         if (ready) ready.hidden = true;
-        auditSave.hidden = report !== workflow.audit || report.status !== 'completed' ||
-          (!report.differences.length && !report.blocked.length);
-        if (!auditSave.hidden) {
-          try { saveAudit(); }
-          catch (error) { console.error(TAG, 'Ошибка экспорта аудита:', error.message); }
-        }
       }
     } finally {
       window[RUN_KEY] = false;
