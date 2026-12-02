@@ -14,14 +14,6 @@
       "group": "pusher"
     },
     {
-      "file": "catalog/groupForward.js",
-      "group": "catalog"
-    },
-    {
-      "file": "catalog/groupMirror.js",
-      "group": "catalog"
-    },
-    {
       "file": "service/dom.js",
       "group": "service"
     },

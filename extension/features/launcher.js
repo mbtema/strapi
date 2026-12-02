@@ -11,13 +11,13 @@
   const optionsList = [{
     root: 'tools',
     title: 'Tools',
-    groups: ['catalog', 'extractor', 'pusher', 'service'],
-    pathPattern: /^(?:catalog|extractor|pusher|service)\/[a-z][a-zA-Z0-9-]*\.js$/
+    groups: ['extractor', 'pusher', 'service'],
+    pathPattern: /^(?:extractor|pusher|service)\/[a-z][a-zA-Z0-9-]*\.js$/
   }, {
     root: 'workflows',
     title: 'Workflows',
-    groups: ['locale', 'sync'],
-    pathPattern: /^(?:locale|sync(?:\/(?:config|syncer))?)\/[a-z][a-zA-Z0-9-]*\.js$/
+    groups: ['locale', 'sync', 'catalog'],
+    pathPattern: /^(?:locale|catalog|sync(?:\/(?:config|syncer))?)\/[a-z][a-zA-Z0-9-]*\.js$/
   }];
   let current = null;
   let opening = false;
@@ -216,8 +216,8 @@
 
   function render(grid, options, entries, status, dialog) {
     const columns = options.root === 'tools'
-      ? [['extractor', 'pusher', 'catalog'], ['service']]
-      : options.groups.map(group => [group]);
+      ? [['extractor', 'pusher'], ['service']]
+      : [['locale', 'catalog'], ['sync']];
     for (const groups of columns) {
       const column = add(grid, 'div', '', 'tm-ds-launcher-column');
       for (const group of groups) {
