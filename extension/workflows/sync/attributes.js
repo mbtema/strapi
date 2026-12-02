@@ -11,11 +11,40 @@
     'publishedAt', 'createdBy', 'updatedBy', 'localizations', '__pivot'
   ]);
   const EXCLUDED = new Set(['price', 'label_sales', 'isInStock', 'key']);
-  const SCALARS = new Set([
-    'string', 'text', 'richtext', 'email', 'enumeration', 'json', 'blocks',
-    'integer', 'biginteger', 'float', 'decimal', 'boolean', 'date',
-    'time', 'datetime', 'uid'
-  ]);
+  const VALUES = {
+    name: 'string', barcode: 'string', bitrix_id: 'integer', preview_picture: 'media',
+    preview_text: 'string', detail_picture: 'media', detail_text: 'text', xml_id: 'string',
+    product_number: 'string', code_1c: 'string', discount: 'decimal', label_new: 'boolean',
+    label_hit: 'boolean', home_new_priority: 'integer', home_hit_priority: 'integer',
+    label_exclusive: 'boolean', shareUrl: 'string', newFrom1C: 'boolean', color_info: 'string',
+    name_web: 'string', ArTryOn: 'string', isArTryOnAvailable: 'boolean', arTexture: 'enumeration',
+    arType: 'enumeration', arSupportsIntensity: 'boolean', active: 'boolean', shopwareId: 'string'
+  };
+  const RELATIONS = {
+    product: ['product', true], shade: ['shade', false], volume: ['volume', false],
+    color_variant1C: ['color-variant', false], filtry: ['filtry', true]
+  };
+  const SYNC_FIELDS = new Set([...Object.keys(VALUES), ...Object.keys(RELATIONS)]);
+
+  function contract(schema, schemas) {
+    const attrs = schema?.attributes;
+    ensure(attrs && schema.pluginOptions?.i18n?.localized === true && schema.options?.draftAndPublish === true, 'Изменилась схема Attribute');
+    for (const name of [...SYNC_FIELDS, ...EXCLUDED]) ensure(own(attrs, name), 'Нет поля Attribute.' + name);
+    const unknown = Object.keys(attrs).filter(name => !SYSTEM.has(name) && !SYNC_FIELDS.has(name) && !EXCLUDED.has(name));
+    ensure(!unknown.length, 'Новые поля Attribute требуют согласования: ' + unknown.join(', '));
+    for (const [name, type] of Object.entries({ ...VALUES, price: 'decimal', label_sales: 'boolean', isInStock: 'boolean', key: 'string' })) {
+      ensure(attrs[name].type === type, 'Изменился тип Attribute.' + name);
+      if (type === 'media') ensure(attrs[name].multiple === false, 'Изменилась кардинальность Attribute.' + name);
+    }
+    for (const [name, [target, localized]] of Object.entries(RELATIONS)) {
+      const uid = 'api::' + target + '.' + target;
+      const schema = schemas.get(uid);
+      ensure(attrs[name].type === 'relation' && attrs[name].relation === 'manyToOne' && attrs[name].target === uid &&
+        schema && (schema.pluginOptions?.i18n?.localized === true || schema.isLocalized === true) === localized,
+        'Изменилась схема связи Attribute.' + name);
+    }
+    return Object.entries(attrs).filter(([name]) => SYNC_FIELDS.has(name));
+  }
 
   const CONFIG_RUN_KEY = '__tmAttributeConfigRunning';
   const designSystem = window.__tmStrapiDesignSystem;
@@ -66,14 +95,14 @@
     if (value === null) return { ids: [], count: 0 };
     if (value && !Array.isArray(value) && typeof value === 'object' && own(value, 'count')) {
       ensure(Number.isSafeInteger(value.count) && value.count >= 0, 'Неверный count: ' + field);
-      if (singleRelation(def)) ensure(value.count <= 1 || knownProductCount(field, locale, status, value.count), 'Несколько to-one связей: ' + field);
       return { ids: value.count === 0 ? [] : null, count: value.count };
     }
-    const items = Array.isArray(value) ? value : [value];
-    const ids = items.map(item => unwrap(item)?.documentId);
+    const items = (Array.isArray(value) ? value : [value]).map(unwrap);
+    const ids = items.map(item => item?.documentId);
     if (!ids.every(validDocumentId)) return { ids: null, count: null };
-    ensure(new Set(ids).size === ids.length, 'Дубли связей: ' + field);
-    if (singleRelation(def)) ensure(ids.length <= 1, 'Несколько to-one связей: ' + field);
+    if (new Set(ids).size !== ids.length || items.some(item => item.locale && item.locale !== locale) ||
+        (singleRelation(def) && ids.length > 1))
+      return { ids: null, count: null };
     return { ids, count: ids.length };
   }
 
@@ -119,6 +148,20 @@
     };
     window.attributeSyncReport = report;
     let fields, schemas;
+    class RelationAnomaly extends Error {
+      constructor(field, documentId, reason) {
+        super(reason);
+        this.field = field;
+        this.documentId = documentId;
+      }
+    }
+
+    async function readSnapshots(promises) {
+      const results = await Promise.allSettled(promises);
+      const failures = results.filter(item => item.status === 'rejected');
+      if (failures.length) throw (failures.find(item => !(item.reason instanceof RelationAnomaly)) || failures[0]).reason;
+      return results.map(item => item.value);
+    }
     const entryPath = (uid, id, locale, status = 'draft') =>
       '/content-manager/collection-types/' + uid + '/' + encodeURIComponent(id) +
       '?locale=' + locale + '&status=' + status;
@@ -204,10 +247,14 @@
         ensure(total === pagination.total && pageCount === pagination.pageCount,
           'Пагинация изменилась ' + field + '/' + id);
         for (const item of data.results) {
-          ensure(typeof item?.documentId === 'string' && item.documentId &&
-            Number.isSafeInteger(item.id) && item.id > 0 &&
-            (!item.locale || item.locale === locale) &&
-            !unique.has(item.documentId), 'Некорректная связь ' + field + '/' + id);
+          ensure(validDocumentId(item?.documentId) && Number.isSafeInteger(item.id) && item.id > 0,
+            'Некорректная связь ' + field + '/' + id + '/' + locale + '/' + status);
+          if (item.locale && item.locale !== locale)
+            throw new RelationAnomaly(field, item.documentId, 'Связь с другой локалью: ' + locale + '/' + status +
+              '/' + field + ' (id=' + item.id + ', locale=' + item.locale + ')');
+          if (unique.has(item.documentId))
+            throw new RelationAnomaly(field, item.documentId, 'Дубли связей: ' + locale + '/' + status + '/' + field +
+              ' (id=' + item.id + ', documentId=' + item.documentId + ')');
           unique.add(item.documentId);
           result.push({ documentId: item.documentId, id: item.id, locale });
         }
@@ -215,7 +262,10 @@
         ensure(page < 10000 && data.results.length > 0, 'Пустая промежуточная страница ' + field);
       }
       const knownMismatch = uid === UID && knownProductCount(field, locale, status, count) && total === 1;
-      ensure(result.length === total && (count == null || result.length === count || knownMismatch),
+      ensure(result.length === total, 'Неполная пагинация связей ' + field + '/' + id);
+      if (uid === UID && total > 1)
+        throw new RelationAnomaly(field, result[1].documentId, 'Несколько to-one связей: ' + locale + '/' + status + '/' + field);
+      ensure(count == null || result.length === count || knownMismatch,
         'Неполный набор связей ' + field + '/' + id + '/' + locale + '/' + status + ': count=' + count + ', total=' + total);
       if (knownMismatch) {
         const warning = { documentId: id, field, locale, status, count, total, productDocumentId: result[0].documentId };
@@ -236,18 +286,7 @@
         }).catch(error => { schemaPromise = null; throw error; });
       }
       schemas = await schemaPromise;
-      const schema = schemas.get(UID);
-      ensure(schema?.attributes, 'Нет схемы Attribute');
-      fields = Object.entries(schema.attributes).filter(([name]) =>
-        !SYSTEM.has(name) && !EXCLUDED.has(name));
-      for (const name of ['product', 'shade', 'volume', 'color_variant1C', 'filtry'])
-        ensure(fields.some(([field, def]) => field === name && def.type === 'relation'),
-          'Изменилась схема Attribute.' + name);
-      for (const [name, def] of fields)
-        ensure(SCALARS.has(def.type) || def.type === 'media' ||
-          (def.type === 'relation' && schemas.has(def.target) &&
-          ['oneToOne', 'manyToOne', 'oneToMany', 'manyToMany', 'oneWay', 'manyWay'].includes(def.relation)),
-          'Неподдерживаемый тип Attribute.' + name + ': ' + def.type);
+      fields = contract(schemas.get(UID), schemas);
     }
 
     const ids = rows => rows.map(row => row.documentId).sort();
@@ -470,7 +509,7 @@
         report.backup = backup;
         report.plan = saved.plan || {};
         report.pending = saved.pending;
-        const [ru, ruPublished, kk, kkPublished] = await Promise.all([
+        const [ru, ruPublished, kk, kkPublished] = await readSnapshots([
           snapshot('ru'), snapshot('ru', 'published'), snapshot('kk'), snapshot('kk', 'published')
         ]);
         const expected = { values: backup.ru.values, relations: backup.ru.relations };
@@ -490,7 +529,7 @@
         report.status = report.unpublishedRelations.length ? 'partial' : 'completed';
         return report;
       }
-      const [ru, kk] = await Promise.all([snapshot('ru'), snapshot('kk')]);
+      const [ru, kk] = await readSnapshots([snapshot('ru'), snapshot('kk')]);
       if (!ru || !kk) {
         report.skipped.push({ field: '$record', documentId: attributeId, reason: 'Нет одной из локалей' });
         report.status = 'partial';
@@ -518,7 +557,7 @@
         report.status = 'cancelled';
         return report;
       }
-      const [ruPub, kkPub, freshRU, freshKK] = await Promise.all([
+      const [ruPub, kkPub, freshRU, freshKK] = await readSnapshots([
         snapshot('ru', 'published'), snapshot('kk', 'published'), snapshot('ru'), snapshot('kk')
       ]);
       verify('RU перед записью', expected, content(freshRU));
@@ -532,7 +571,7 @@
       const affected = await captureTargets(currentPlan.delta);
       report.backup = { ru: fullContent(freshRU), kk: fullContent(freshKK),
         ruPublished: fullContent(ruPub), kkPublished: fullContent(kkPub), targets: affected };
-      const [lastRU, lastKK, lastRUPub, lastKKPub] = await Promise.all([
+      const [lastRU, lastKK, lastRUPub, lastKKPub] = await readSnapshots([
         snapshot('ru'), snapshot('kk'), snapshot('ru', 'published'), snapshot('kk', 'published')
       ]);
       verifyFull('RU перед Save', report.backup.ru, fullContent(lastRU));
@@ -555,7 +594,7 @@
         await verifyTargets('Save', affected);
         report.operations.push({ field: '$fields', connect: 0, disconnect: 0, fields: Object.keys(currentPlan.patch) });
       }
-      const [beforePublishRU, beforePublishKK] = await Promise.all([snapshot('ru'), snapshot('kk')]);
+      const [beforePublishRU, beforePublishKK] = await readSnapshots([snapshot('ru'), snapshot('kk')]);
       verify('RU перед Publish', expected, content(beforePublishRU));
       verify('KK перед Publish', { values: expected.values, relations: previous.relations }, content(beforePublishKK));
       verifyProtected('RU перед Publish', freshRU, beforePublishRU);
@@ -571,7 +610,7 @@
       report.pending = { stage: 'publish', documentId: attributeId, fields: Object.keys(report.plan) };
       journal('publish');
       await request('POST', path + '/actions/publish?locale=kk', payload);
-      const [afterRU, afterRUPub, afterKK, afterKKPub] = await Promise.all([
+      const [afterRU, afterRUPub, afterKK, afterKKPub] = await readSnapshots([
         snapshot('ru'), snapshot('ru', 'published'), snapshot('kk'), snapshot('kk', 'published')
       ]);
       verifyFull('RU Draft после Publish', report.backup.ru, fullContent(afterRU));
@@ -591,9 +630,17 @@
       report.pending = null;
       report.status = report.unpublishedRelations.length ? 'partial' : 'completed';
     } catch (error) {
-      report.status = 'stopped';
-      report.errors.push(error.message);
-      console.error(TAG, attributeId, error);
+      if (error instanceof RelationAnomaly && !recoveryOnly && !report.pending &&
+          !report.counters.PUT && !report.counters.POST && !report.integrityDiffs.length &&
+          !localStorage.getItem(JOURNAL_KEY)) {
+        report.status = 'partial';
+        report.skipped.push({ field: error.field, documentId: error.documentId, reason: error.message });
+        console.warn(TAG, attributeId, error.message);
+      } else {
+        report.status = 'stopped';
+        report.errors.push(error.message);
+        console.error(TAG, attributeId, error);
+      }
     } finally {
       report.finishedAt = new Date().toISOString();
       if (report.integrityDiffs.length || report.pending) {
@@ -708,12 +755,25 @@
 
   async function scanAttributes(render, report) {
     let fields = [];
-    const CONCURRENCY = 3;
+    const CONCURRENCY = 10;
+    const PAGE_CONCURRENCY = 10;
+    const MIN_GET = 2, MAX_GET = 4;
+    let limit = MAX_GET, active = 0, stable = 0, cooldown = 0, timer = null, failure = null;
+    const queue = [];
+    report.performance = { initialLimit: limit, currentLimit: limit, peakLimit: limit, peakActive: 0, retries: 0, reductions: 0, increases: 0, elapsedMs: 0 };
+    const started = Date.now();
+    const listing = { ru: { loaded: 0, total: 0 }, kk: { loaded: 0, total: 0 } };
+    report.relationAnomalies = [];
+    report.relationBlocked = 0;
+    report.relationCountWarnings = [];
+
+    class RelationAnomaly extends Error {}
     function ensure(value, message) {
       if (!value) throw Error(message);
     }
 
     function guard() {
+      if (failure) throw failure;
       if (window.attributeSyncStop === true) throw Error('Остановлено пользователем');
     }
 
@@ -724,15 +784,105 @@
       return value.trim().replace(/^Bearer\s+/i, '');
     }
 
-    async function get(path) {
+    function pump() {
+      if (failure || window.attributeSyncStop === true) {
+        if (timer !== null) { clearTimeout(timer); timer = null; }
+        const error = failure || Error('Остановлено пользователем');
+        while (queue.length) queue.shift().reject(error);
+        return;
+      }
+      if (!queue.length) return;
+      if (Date.now() < cooldown) {
+        if (timer === null) timer = setTimeout(() => { timer = null; pump(); }, Math.max(1, cooldown - Date.now()));
+        return;
+      }
+      while (active < limit && queue.length) {
+        active++;
+        report.performance.peakActive = Math.max(report.performance.peakActive, active);
+        queue.shift().resolve();
+      }
+    }
+
+    function acquire() {
       guard();
-      report.requests++;
-      const response = await fetch(path, {
-        method: 'GET', cache: 'no-store', credentials: 'include',
-        headers: { Authorization: 'Bearer ' + token(), Accept: 'application/json' }
+      return new Promise((resolve, reject) => {
+        queue.push({ resolve, reject });
+        pump();
       });
-      ensure(response.ok, 'HTTP ' + response.status + ': ' + path);
-      return response.json();
+    }
+
+    function changeLimit(next) {
+      if (next === limit) return;
+      report.performance[next < limit ? 'reductions' : 'increases']++;
+      limit = next;
+      report.performance.currentLimit = limit;
+      report.performance.peakLimit = Math.max(report.performance.peakLimit, limit);
+    }
+
+    function reduce(delay) {
+      stable = 0;
+      changeLimit(Math.max(MIN_GET, Math.floor(limit / 2)));
+      cooldown = Math.max(cooldown, Date.now() + delay);
+    }
+
+    function success() {
+      if (Date.now() < cooldown || limit === MAX_GET) return;
+      if (++stable >= 20) {
+        changeLimit(Math.min(MAX_GET, limit + 2));
+        stable = 0;
+      }
+    }
+
+    async function get(path) {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await acquire();
+        let retry = false;
+        try {
+          guard();
+          report.requests++;
+          let response;
+          try {
+            response = await fetch(path, {
+              method: 'GET', cache: 'no-store', credentials: 'include',
+              headers: { Authorization: 'Bearer ' + token(), Accept: 'application/json' }
+            });
+          } catch (error) {
+            if (attempt === 3) throw error;
+            reduce(attempt * 600);
+            retry = true;
+          }
+          if (response) {
+            if (response.ok) {
+              const data = await response.json();
+              success();
+              return data;
+            }
+            if (attempt < 3 && [408, 429, 500, 502, 503, 504].includes(response.status)) {
+              reduce(attempt * 600);
+              retry = true;
+            } else throw Error('HTTP ' + response.status + ': ' + path);
+          }
+        } finally {
+          active--;
+          pump();
+        }
+        ensure(retry, 'Не удалось выполнить GET: ' + path);
+        report.performance.retries++;
+        guard();
+      }
+    }
+
+    async function settled(promises) {
+      const results = await Promise.allSettled(promises);
+      const rejected = results.filter(item => item.status === 'rejected');
+      if (rejected.length) throw (rejected.find(item => !(item.reason instanceof RelationAnomaly)) || rejected[0]).reason;
+      return results.map(item => item.value);
+    }
+
+    function fail(error) {
+      failure ||= error;
+      pump();
+      return failure;
     }
 
     function own(value, key) {
@@ -748,18 +898,21 @@
       return typeof value === 'string' && /^[a-z0-9]+$/i.test(value);
     }
 
-    async function readPages(path, params, validate, expectedCount = null, onPage = () => {}) {
+    async function readPages(path, params, validate, expectedCount = null, onPage = () => {}, parallel = false) {
       const rows = [], seen = new Set();
       let total = null, pageCount = null;
-      for (let page = 1; page <= 10000; page++) {
+      async function load(page) {
+        guard();
         const qs = new URLSearchParams({
           ...params, page: String(page), pageSize: String(PAGE_SIZE)
         });
-        const data = await get(path + '?' + qs);
+        return get(path + '?' + qs);
+      }
+      function append(data, page) {
         const p = data?.pagination;
         ensure(Array.isArray(data?.results) &&
           Number.isSafeInteger(p?.total) && p.total >= 0 &&
-          Number.isSafeInteger(p?.pageCount) && p.pageCount >= 0 &&
+          Number.isSafeInteger(p?.pageCount) && p.pageCount >= 0 && p.pageCount <= 10000 &&
           Number(p.page) === page, 'Неверная пагинация: ' + path);
         if (total === null) {
           total = p.total;
@@ -778,8 +931,17 @@
           rows.push(row);
         }
         onPage(rows.length, total);
-        if (page >= pageCount) break;
-        ensure(page < 10000, 'Превышен лимит страниц: ' + path);
+      }
+      append(await load(1), 1);
+      if (parallel) {
+        for (let page = 2; page <= pageCount; page += PAGE_CONCURRENCY) {
+          guard();
+          const count = Math.min(PAGE_CONCURRENCY, pageCount - page + 1);
+          const batch = await settled(Array.from({ length: count }, (_, i) => load(page + i)));
+          for (let i = 0; i < count; i++) append(batch[i], page + i);
+        }
+      } else {
+        for (let page = 2; page <= pageCount; page++) append(await load(page), page);
       }
       ensure(rows.length === total && (expectedCount === null || expectedCount === total),
         'Неполный набор данных: ' + path);
@@ -789,42 +951,13 @@
     async function readSchema() {
       const data = await get('/content-manager/content-types');
       ensure(Array.isArray(data?.data), 'Не удалось прочитать схему CMS');
-      const schema = data.data.find(type => type.uid === UID);
-      ensure(schema?.attributes && typeof schema.attributes === 'object', 'Нет схемы Attribute');
-      fields = Object.entries(schema.attributes).filter(([name]) => !SYSTEM.has(name) && !EXCLUDED.has(name));
-      ensure(fields.length > 0, 'Пустая схема Attribute');
-      for (const name of ['product', 'shade', 'volume', 'color_variant1C', 'filtry']) {
-        ensure(fields.some(([field, def]) => field === name && def.type === 'relation'),
-          'Изменилась схема Attribute.' + name);
-      }
-      for (const [name, def] of fields) {
-        ensure(SCALARS.has(def.type) || def.type === 'media' ||
-          (def.type === 'relation' && typeof def.target === 'string' &&
-            ['oneToOne', 'manyToOne', 'oneToMany', 'manyToMany', 'oneWay', 'manyWay'].includes(def.relation)),
-          'Неподдерживаемый тип Attribute.' + name + ': ' + def.type);
-      }
+      const schemas = new Map(data.data.map(type => [type.uid, type]));
+      fields = contract(schemas.get(UID), schemas);
       report.comparedFields = fields.map(([name, def]) => ({ name, type: def.type }));
     }
 
     function singleRelation(def) {
       return ['oneToOne', 'manyToOne', 'oneWay'].includes(def.relation);
-    }
-
-    function inlineLinks(raw, present, field, def) {
-      if (!present || raw === undefined) return { ids: null, count: null };
-      const value = raw && typeof raw === 'object' && own(raw, 'data') ? raw.data : raw;
-      if (value === null) return { ids: [], count: 0 };
-      if (value && !Array.isArray(value) && typeof value === 'object' && own(value, 'count')) {
-        ensure(Number.isSafeInteger(value.count) && value.count >= 0, 'Неверный count: ' + field);
-        if (singleRelation(def)) ensure(value.count <= 1, 'Несколько to-one связей: ' + field);
-        return { ids: value.count === 0 ? [] : null, count: value.count };
-      }
-      const items = Array.isArray(value) ? value : [value];
-      const ids = items.map(item => unwrap(item)?.documentId);
-      if (!ids.every(validDocumentId)) return { ids: null, count: null };
-      ensure(new Set(ids).size === ids.length, 'Дубли связей: ' + field);
-      if (singleRelation(def)) ensure(ids.length <= 1, 'Несколько to-one связей: ' + field);
-      return { ids, count: ids.length };
     }
 
     function mediaValue(raw, def) {
@@ -858,7 +991,7 @@
       const relations = Object.create(null), values = Object.create(null), missing = [];
       for (const [name, def] of fields) {
         if (def.type === 'relation') {
-          relations[name] = inlineLinks(row[name], own(row, name), name, def);
+          relations[name] = inlineLinks(row[name], own(row, name), name, def, row.locale, 'draft');
         } else {
           const value = own(row, name) ? readValue(row[name], def) : undefined;
           if (value === undefined) missing.push(name);
@@ -883,8 +1016,13 @@
         return parseRecord(row);
       }, null, (loaded, total) => {
         report[locale + 'Total'] = loaded;
-        render('Чтение ' + locale.toUpperCase() + ': ' + loaded + '/' + total, '', { loaded, total });
-      });
+        listing[locale] = { loaded, total };
+        render('Чтение RU / KK', '', {
+          loaded: listing.ru.loaded + listing.kk.loaded,
+          total: listing.ru.total + listing.kk.total,
+          detail: 'RU: ' + listing.ru.loaded + '/' + listing.ru.total + ' · KK: ' + listing.kk.loaded + '/' + listing.kk.total
+        });
+      }, true);
     }
 
     async function fillMissing(row, locale) {
@@ -908,13 +1046,28 @@
       const value = row.relations[field];
       if (value.ids !== null) return value.ids;
       report.relationFallbacks++;
+      const seen = new Set();
+      const known = knownProductCount(field, locale, 'draft', value.count);
       const ids = await readPages('/content-manager/relations/' + UID + '/' +
         encodeURIComponent(row.documentId) + '/' + field, { locale, status: 'draft' }, item => {
-        ensure(Number.isSafeInteger(item?.id) && item.id > 0 &&
-          validDocumentId(item.documentId), 'Неверная relation: ' + row.documentId + '/' + field);
+        ensure(Number.isSafeInteger(item?.id) && item.id > 0 && validDocumentId(item.documentId),
+          'Неверная relation: ' + row.documentId + '/' + field);
+        if (item.locale && item.locale !== locale)
+          throw new RelationAnomaly('Связь с другой локалью: ' + locale + '/' + field + '/' +
+            item.documentId + ' (id=' + item.id + ', locale=' + item.locale + ')');
+        if (seen.has(item.documentId))
+          throw new RelationAnomaly('Дубли в relation API: ' + locale + '/' + field + '/' + item.documentId);
+        seen.add(item.documentId);
         return item.documentId;
-      }, value.count);
-      if (singleRelation(def)) ensure(ids.length <= 1, 'Несколько to-one связей: ' + field);
+      });
+      if (ids.length > 1) throw new RelationAnomaly('Несколько to-one связей: ' + locale + '/' + field);
+      ensure(value.count == null || ids.length === value.count || (known && ids.length === 1),
+        'Неполный набор связей: ' + row.documentId + '/' + field);
+      if (known && ids.length === 1) {
+        const warning = { documentId: row.documentId, field, locale, status: 'draft', count: value.count, total: ids.length, productDocumentId: ids[0] };
+        report.relationCountWarnings.push(warning);
+        console.warn(TAG, 'Расхождение счётчиков relation', warning);
+      }
       return ids;
     }
 
@@ -927,14 +1080,12 @@
     }
 
     async function inspect(ru, kk) {
-      await fillMissing(ru, 'ru');
-      await fillMissing(kk, 'kk');
+      await settled([fillMissing(ru, 'ru'), fillMissing(kk, 'kk')]);
       const changes = Object.create(null);
       for (const [field, def] of fields) {
         guard();
         if (def.type === 'relation') {
-          const source = await links(ru, field, 'ru', def);
-          const target = await links(kk, field, 'kk', def);
+          const [source, target] = await settled([links(ru, field, 'ru', def), links(kk, field, 'kk', def)]);
           const delta = diff(source, target);
           if (delta.connect.length || delta.disconnect.length) changes[field] = delta;
         } else {
@@ -952,8 +1103,8 @@
     async function scan(render) {
       render('Чтение схемы Attribute');
       await readSchema();
-      const ru = await listAttributes('ru', render);
-      const kk = await listAttributes('kk', render);
+      const [ru, kk] = await settled(['ru', 'kk'].map(locale =>
+        listAttributes(locale, render).catch(error => { throw fail(error); })));
       const kkById = new Map(kk.map(row => [row.documentId, row]));
       const ruIds = new Set(ru.map(row => row.documentId));
       const pairs = [];
@@ -974,13 +1125,26 @@
       report.total = pairs.length;
       report.pairs = pairs.length;
       render('Сравнение RU / KK');
-      let cursor = 0, failure = null;
+      let cursor = 0;
       async function worker() {
         try {
           while (!failure && cursor < pairs.length) {
             guard();
             const [source, target] = pairs[cursor++];
-            const fields = await inspect(source, target);
+            let fields;
+            try {
+              fields = await inspect(source, target);
+            } catch (error) {
+              if (!(error instanceof RelationAnomaly)) throw error;
+              guard();
+              report.relationBlocked++;
+              report.relationAnomalies.push({ documentId: source.documentId, reason: error.message });
+              report.blocked.push({ documentId: source.documentId, reason: error.message });
+              report.checked++;
+              console.warn(TAG, 'Товар исключён из синхронизации', source.documentId, error.message);
+              render('Сравнение RU / KK', source.documentId);
+              continue;
+            }
             guard();
             if (Object.keys(fields).length) {
               report.differences.push({ documentId: source.documentId, fields });
@@ -992,22 +1156,27 @@
             render('Сравнение RU / KK', source.documentId);
           }
         } catch (error) {
-          failure ||= error;
+          fail(error);
         }
       }
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pairs.length) }, worker));
       if (failure) throw failure;
       guard();
       ensure(report.checked === report.total &&
-        report.matched + report.differences.length === report.total &&
+        report.matched + report.differences.length + report.relationBlocked === report.total &&
         report.ruOnly + report.pairs === report.ruTotal &&
         report.kkOnly + report.pairs === report.kkTotal, 'Обход не завершён');
       report.differences.sort((a, b) => a.documentId.localeCompare(b.documentId));
       report.blocked.sort((a, b) => a.documentId.localeCompare(b.documentId));
       report.status = 'completed';
     }
-    await scan(render);
-    return report;
+    try {
+      await scan(render);
+      return report;
+    } finally {
+      report.performance.elapsedMs = Date.now() - started;
+      if (timer !== null) clearTimeout(timer);
+    }
   }
 
   function exportScan(report, name) {
@@ -1038,12 +1207,12 @@
 
   const workflow = {
     status: 'running', stage: 'config', startedAt: new Date().toISOString(),
-    finishedAt: null, config: newScanReport(), batch: null, audit: null, errors: []
+    finishedAt: null, config: newScanReport(), batch: null, errors: []
   };
   window.attributeSyncWorkflowReport = workflow;
   window.attributeConfigReport = workflow.config;
   window.attributeSyncBatchReport = null;
-  let ui, stop, configSave, ready, save, auditSave;
+  let ui, stop, configSave, ready, save;
   let lastLog = -Infinity, lastPhase = '';
 
   function render(phase, done, total, detail = '') {
@@ -1060,11 +1229,19 @@
 
   async function runScan(report, label) {
     try {
+      let lastUpdate = -Infinity, lastPhase = '';
       await scanAttributes((phase, id, reading) => {
-        render(label + ' · ' + (reading ? phase.split(':')[0] : phase),
-          reading ? reading.loaded : report.checked,
-          reading ? reading.total : report.total,
-          'Расхождения: ' + report.differences.length + ' · Исключения: ' + report.blocked.length);
+        const done = reading ? reading.loaded : report.checked;
+        const total = reading ? reading.total : report.total;
+        const now = performance.now();
+        if (phase === lastPhase && done !== total && now - lastUpdate < 150) return;
+        lastUpdate = now;
+        lastPhase = phase;
+        const stats = report.performance;
+        render(label + ' · ' + phase, done, total,
+          (reading?.detail ? reading.detail + '\n' : '') +
+          'Расхождения: ' + report.differences.length + ' · Исключения: ' + report.blocked.length +
+          (stats ? '\nGET: ' + report.requests + ' · Лимит: ' + stats.currentLimit + ' · Повторы: ' + stats.retries : ''));
       }, report);
       console.log(TAG, label, report);
     } catch (error) {
@@ -1084,10 +1261,6 @@
 
   function saveConfig() {
     exportScan(workflow.config, 'attribute-config.csv');
-  }
-
-  function saveAudit() {
-    exportScan(workflow.audit, 'attribute-audit.csv');
   }
 
   function waitForReady() {
@@ -1133,8 +1306,8 @@
   }
 
   function finishSummary() {
-    const config = workflow.config, audit = workflow.audit, batch = workflow.batch;
-    const checked = audit?.status === 'completed' ? audit : config;
+    const config = workflow.config, batch = workflow.batch;
+    const checked = config;
     const recovery = workflow.stage === 'recovery';
     const labels = {
       completed: recovery ? 'Предыдущая публикация проверена' : 'Синхронизация завершена',
@@ -1147,10 +1320,8 @@
       ...(!recovery ? ['К синхронизации: ' + config.differences.length] : []),
       ...(batch ? ['Обработано: ' + batch.reports.length + ' · Успешно: ' +
         batch.rows.filter(row => row.status === 'completed').length] : []),
-      ...(audit?.status === 'completed' ? ['Осталось расхождений: ' + audit.differences.length] : []),
       ...(!recovery ? ['Исключения проверки: ' + checked.blocked.length] : []),
-      ...(workflow.errors.length ? [workflow.errors.join('\n')] : []),
-      ...(!recovery && batch && audit?.status !== 'completed' ? ['Итоговый аудит не завершён'] : [])
+      ...(workflow.errors.length ? [workflow.errors.join('\n')] : [])
     ].join('\n');
     render(labels[workflow.status] || 'Итог', recovery ? (batch?.reports.length || 0) : checked.checked,
       recovery ? 1 : checked.total, detail);
@@ -1163,8 +1334,7 @@
     ready = ui.button('Готово');
     ready.classList.add('tm-ds-button-primary');
     save = ui.button('Скачать отчёт CSV');
-    auditSave = ui.button('Скачать аудит');
-    configSave.hidden = ready.hidden = save.hidden = auditSave.hidden = true;
+    configSave.hidden = ready.hidden = save.hidden = true;
     stop.onclick = () => {
       window.attributeSyncStop = true;
       stop.disabled = true;
@@ -1172,9 +1342,9 @@
     };
     configSave.onclick = saveConfig;
     save.onclick = () => { if (workflow.batch) downloadResults(workflow.batch); };
-    auditSave.onclick = saveAudit;
     ui.open();
     const pending = localStorage.getItem(JOURNAL_KEY);
+    ensure(!localStorage.getItem('tmProductSyncPending') && !localStorage.getItem('tmProductLocalePendingV2') && !localStorage.getItem('tmAttributeLocalePendingV1'), 'Есть незавершённая операция другой синхронизации');
     if (pending) {
       await recover(pending);
     } else {
@@ -1186,6 +1356,9 @@
         workflow.status = 'stopped';
       } else if (!ids.length) {
         workflow.status = workflow.config.blocked.length ? 'partial' : 'completed';
+        workflow.batch = { status: workflow.status, rows: [], reports: [] };
+        window.attributeSyncBatchReport = workflow.batch;
+        downloadResults(workflow.batch);
       } else if (!await waitForReady()) {
         workflow.status = 'cancelled';
       } else {
@@ -1195,13 +1368,7 @@
         if (workflow.batch.status === 'stopped' || window.attributeSyncStop === true) {
           workflow.status = 'stopped';
         } else {
-          workflow.stage = 'audit';
-          workflow.audit = newScanReport();
-          await runScan(workflow.audit, 'Итоговый аудит');
-          auditSave.hidden = false;
-          saveAudit();
-          workflow.status = workflow.batch.status === 'completed' &&
-            !workflow.audit.differences.length && !workflow.audit.blocked.length ? 'completed' : 'partial';
+          workflow.status = workflow.batch.status === 'completed' && !workflow.config.blocked.length ? 'completed' : 'partial';
         }
       }
     }
