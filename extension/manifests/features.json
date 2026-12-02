@@ -8,9 +8,9 @@
       "enabled": true
     },
     {
-      "id": "launcher-auth",
-      "path": "features/launcher-auth.js",
-      "version": "1.0.1",
+      "id": "authenticator",
+      "path": "features/authenticator.js",
+      "version": "1.0.2",
       "enabled": true
     },
     {

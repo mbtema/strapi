@@ -2,7 +2,7 @@
   'use strict';
 
   const KEY = 'tmLauncherAuthorized';
-  const PASSWORD_HASH = 'fe18dfdd0f4821b2667cb56f67f8ea108b2a99e5674e5c1f927f2cabcb7724b6';
+  const PASSWORD_HASH = 'a8027886ecb23b7ff56b0f5af65b77da19c2a9a7019ed8349823d176eaf318fa';
   const GLOBAL = '__tmLauncherAuth';
   if (window[GLOBAL]) return;
   let pending = null;
@@ -28,7 +28,7 @@
     pending = new Promise(resolve => {
       const dialog = document.createElement('dialog');
       dialog.setAttribute('data-tm-tool-dialog', '');
-      dialog.setAttribute('data-tm-created', 'launcher-auth');
+      dialog.setAttribute('data-tm-created', 'authenticator');
       dialog.setAttribute('data-tm-ds', '');
       dialog.setAttribute('aria-label', 'Authorization');
       dialog.setAttribute('data-tm-launcher', 'auth');
