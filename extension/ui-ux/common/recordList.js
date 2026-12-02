@@ -644,7 +644,19 @@
             return Boolean(main?.querySelector(TABLE_SELECTOR));
         }
 
-        return [...mutation.addedNodes].some(nodeIsRelevant);
+        if (mutation.type === 'characterData') {
+            return Boolean(mutation.target.parentElement?.closest(TABLE_SELECTOR));
+        }
+
+        if (mutation.type === 'childList') {
+            if (mutation.target instanceof Element && mutation.target.closest(TABLE_SELECTOR)) {
+                return true;
+            }
+
+            return [...mutation.addedNodes, ...mutation.removedNodes].some(nodeIsRelevant);
+        }
+
+        return false;
     }
 
     const observer = new MutationObserver(mutations => {
@@ -672,6 +684,7 @@
         observer.observe(document.documentElement, {
             childList: true,
             subtree: true,
+            characterData: true,
             attributes: true,
             attributeFilter: ['class', 'style']
         });
