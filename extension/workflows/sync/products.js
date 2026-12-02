@@ -720,8 +720,8 @@
     let fields = [];
     const CONCURRENCY = 10;
     const PAGE_CONCURRENCY = 10;
-    const MIN_GET = 2, MAX_GET = 20;
-    let limit = 10, active = 0, stable = 0, slow = 0, cooldown = 0, timer = null, failure = null;
+    const MIN_GET = 2, MAX_GET = 4;
+    let limit = MAX_GET, active = 0, stable = 0, cooldown = 0, timer = null, failure = null;
     const queue = [];
     report.performance = { initialLimit: limit, currentLimit: limit, peakLimit: limit, peakActive: 0, retries: 0, reductions: 0, increases: 0, elapsedMs: 0 };
     const started = Date.now();
@@ -782,24 +782,16 @@
     }
 
     function reduce(delay) {
-      stable = slow = 0;
+      stable = 0;
       changeLimit(Math.max(MIN_GET, Math.floor(limit / 2)));
       cooldown = Math.max(cooldown, Date.now() + delay);
     }
 
-    function success(elapsed) {
-      if (Date.now() < cooldown) return;
-      if (elapsed > 2500) {
+    function success() {
+      if (Date.now() < cooldown || limit === MAX_GET) return;
+      if (++stable >= 20) {
+        changeLimit(Math.min(MAX_GET, limit + 2));
         stable = 0;
-        if (++slow >= 6) reduce(500);
-      } else {
-        slow = 0;
-        if (elapsed <= 1500) {
-          if (++stable >= 20) {
-            changeLimit(Math.min(MAX_GET, limit + 2));
-            stable = 0;
-          }
-        } else stable = 0;
       }
     }
 
@@ -810,7 +802,6 @@
         try {
           guard();
           report.requests++;
-          const begin = Date.now();
           let response;
           try {
             response = await fetch(path, {
@@ -825,7 +816,7 @@
           if (response) {
             if (response.ok) {
               const data = await response.json();
-              success(Date.now() - begin);
+              success();
               return data;
             }
             if (attempt < 3 && [408, 429, 500, 502, 503, 504].includes(response.status)) {
