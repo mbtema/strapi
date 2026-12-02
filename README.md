@@ -8,7 +8,10 @@
 |---|---|
 | [`extension/extension.js`](./extension/extension.js) | Tampermonkey loader: подключает `features` и `ui-ux` через manifests, запускает кешированные модули, проверяет commit snapshot и Git blob SHA; `forceUpdate()` обновляет кеш и перезагружает CMS. |
 | [`features/alt-enter-publisher.js`](./extension/features/alt-enter-publisher.js) | Публикация текущей записи по `Alt+Enter` через штатную кнопку интерфейса Strapi. |
-| [`features/tools-launcher.js`](./extension/features/tools-launcher.js) | Панель `Alt+P`: читает `manifests/tools.json`, группирует инструменты и загружает JS из GitHub при запуске; защищает от повторного параллельного запуска. |
+| [`features/launcher-auth.js`](./extension/features/launcher-auth.js) | Общая авторизация панелей запуска. |
+| [`features/launcher-runtime.js`](./extension/features/launcher-runtime.js) | Общая загрузка registry и JS по commit snapshot, запуск и защита от повторного запуска. |
+| [`features/tools-launcher.js`](./extension/features/tools-launcher.js) | Панель `Alt+P`: registry `manifests/tools.json`, инструменты extractor/pusher/catalog/service. |
+| [`features/workflows-launcher.js`](./extension/features/workflows-launcher.js) | Панель `Alt+W`: registry `manifests/workflows.json`, колонки locale/sync с согласованным порядком сущностей. |
 | [`ui-ux/designSystem.js`](./extension/ui-ux/designSystem.js) | Общая визуальная основа: официальные токены и SVG-иконки Strapi, синхронизация Light/Dark, компоненты поиска и навигации, цветовые образцы и модальные окна прогресса. |
 | [`ui-ux/collection/attribute.js`](./extension/ui-ux/collection/attribute.js) | Вкладки Content/AR/Marketing/System карточки Attribute, show/hide нативных полей. |
 | [`ui-ux/collection/product.js`](./extension/ui-ux/collection/product.js) | Вкладки контента, фильтров и системных полей Product; смысловые группы без перемещения нативных React-полей. |
@@ -32,20 +35,26 @@ UI/UX разделён на `collection` (конкретные карточки)
 | [`pusher/brandProductsDeactivate.js`](./extension/tools/pusher/brandProductsDeactivate.js) | Выключает `active` у связанных с Brand товаров: проверка, последовательные небольшие батчи Save/Publish, верификация и CSV результата. |
 | [`catalog/groupForward.js`](./extension/tools/catalog/groupForward.js) | Переносит недостающие Products из source Category в target по настроенным парам; только `connect`, без удаления существующих связей, с dry-run и проверкой. |
 | [`catalog/groupMirror.js`](./extension/tools/catalog/groupMirror.js) | Выравнивает Products внутри именованных групп Category: объединяет множества и добавляет недостающие связи; последовательные группы, проверка и адаптивная параллельность. |
-| [`config/categoryRelations.js`](./extension/tools/config/categoryRelations.js) | GET-only конфигурация и отбор Category для синхронизации связей RU → KK. |
-| [`config/attribute.js`](./extension/tools/config/attribute.js) | GET-only сравнение бизнес-полей и связей Attribute RU/KK Draft, кроме `price`; CSV кандидатов и отдельный CSV заблокированных записей. |
-| [`syncer/categoryRelations.js`](./extension/tools/syncer/categoryRelations.js) | Синхронизирует связи Category RU → KK по текущей карточке или CSV/Google Sheets; публикует только KK Category с relation delta, проверяет целостность и экспортирует результат. |
-| [`syncer/attribute.js`](./extension/tools/syncer/attribute.js) | Синхронизирует поля и связи Attribute RU → KK по карточке или CSV/Google Sheets: частичный Save, Publish, контроль целостности, резервный снимок и CSV; изменения цены — предупреждения. |
-| [`locale/product.js`](./extension/tools/locale/product.js) | Нормализует KK-локали Product: автоматический аудит RU/KK, нативное создание отсутствующих локалей и публикация Draft, проверка целостности, журнал и CSV. |
-| [`locale/attribute.js`](./extension/tools/locale/attribute.js) | Нормализует KK-локали Attribute: создание и публикация, проверка самой записи и опубликованных зависимостей, адаптивное чтение, checkpoint и отчёты. |
 | [`service/dom.js`](./extension/tools/service/dom.js) | Снимок DOM текущей страницы в буфер обмена, с fallback на стандартное копирование. |
 | [`service/layout.js`](./extension/tools/service/layout.js) | Сопоставляет порядок полей Product/Attribute в UI с `layouts.edit`; dry-run, подтверждённая запись configuration и GET-проверка. |
 | [`service/network.js`](./extension/tools/service/network.js) | Перехватывает same-origin `fetch`/XHR между Start и Stop; собирает диагностический JSON запросов и ответов. |
+| [`service/schema.js`](./extension/tools/service/schema.js) | GET-only JSON схемы коллекции, layout, компонентов, target types и примеров записей RU/KK Draft/Published. |
 | [`service/styles.js`](./extension/tools/service/styles.js) | Извлекает вычисленные стили, CSS-правила и токены Strapi; группирует снимки по native/modified/custom и экспортирует JSON. |
 
-## Локализация RU → KK
 
-Рабочие инструменты: `extension/tools/locale/` создаёт и публикует KK-локали без копирования связей; `config/` выявляет расхождения существующих записей; `syncer/` синхронизирует согласованные поля и связи RU → KK. Published/Modified KK не обрабатываются инструментами Locale. Промпты перевода — [`promts/translator/`](./promts/translator). Подробные контракты и исторические эксперименты — [`promts/project/context.md`](./promts/project/context.md). Прежние скрипты корневой папки `locale/` удалены и не входят в активный runtime.
+## Strapi Admin — Workflows RU → KK
+
+Workflows Launcher (Alt+W), registry `extension/manifests/workflows.json`. Locale создаёт и публикует недостающие KK без копирования relations; существующие Published/Modified KK не обрабатываются Locale. Sync: Config → подтверждение → последовательная запись KK → проверка и CSV. Не создаёт отсутствующие локали.
+
+| Скрипт | Функция и архитектура |
+|---|---|
+| [`locale/product.js`](./extension/workflows/locale/product.js) | Нормализует KK-локали Product: создание, публикация Draft, проверка целостности и зависимостей, журнал, итоговый аудит и CSV. |
+| [`locale/attribute.js`](./extension/workflows/locale/attribute.js) | Нормализует KK-локали Attribute: создание/публикация, проверка записи и Published dependencies, checkpoint, аудит и отчёты. |
+| [`sync/products.js`](./extension/workflows/sync/products.js) | Зеркалирует согласованные поля, media и relations RU → KK, защищает переводы; Config с ограничителем GET, проверка каждой изменённой записи и CSV, без полного финального аудита. |
+| [`sync/attributes.js`](./extension/workflows/sync/attributes.js) | Синхронизирует бизнес-поля, media и связи, исключая price, label_sales, isInStock, key; журнал, проверка и итоговый Draft audit. |
+| [`sync/categories.js`](./extension/workflows/sync/categories.js) | Синхронизирует связи, active, custom и filters_app с сохранением переводов; Publish, проверка, итоговый Draft audit и CSV. |
+
+Прежние раздельные Config/Syncer и root locale не входят в активный runtime. Промпты перевода — [`promts/translator/`](./promts/translator). Подробные контракты и диагностика — [`promts/project/context.md`](./promts/project/context.md).
 
 ## Миграция Bitrix ↔ Strapi
 
