@@ -4,6 +4,40 @@
   const TAG = '[attributeSync]';
   const UID = 'api::attribute.attribute';
   const PAGE_SIZE = 100;
+
+  function trackRelation(seen, item, page, total, anomaly) {
+    const previous = seen.get(item.documentId);
+    if (previous) {
+      const error = anomaly();
+      if (previous.id === item.id && previous.page !== page) {
+        error.paginationDuplicate = true;
+        error.relationTotal = total;
+      }
+      throw error;
+    }
+    seen.set(item.documentId, { id: item.id, page });
+  }
+
+  async function readRelationPages(read, context, report) {
+    try {
+      return await read(PAGE_SIZE, null);
+    } catch (error) {
+      if (!error.paginationDuplicate) throw error;
+      const diagnostic = { ...context, from: PAGE_SIZE, to: 97, total: error.relationTotal, status: 'pending' };
+      (report.paginationFallbacks ||= []).push(diagnostic);
+      try {
+        const rows = await read(97, error.relationTotal);
+        diagnostic.status = 'resolved';
+        console.warn(TAG, 'Повторное чтение relation с pageSize=97 успешно', diagnostic);
+        return rows;
+      } catch (retryError) {
+        diagnostic.status = 'error';
+        diagnostic.reason = retryError.message;
+        throw retryError;
+      }
+    }
+  }
+
   const RUN_KEY = '__tmAttributeSyncRunning';
   const JOURNAL_KEY = 'tmAttributeSyncPending';
   const SYSTEM = new Set([
@@ -225,58 +259,59 @@
 
     async function relations(uid, id, field, locale, count, status = 'draft') {
       if (count === 0) return [];
-      const base = '/content-manager/relations/' + uid + '/' +
-        encodeURIComponent(id) + '/' + field;
-      const result = [];
-      const unique = new Set();
-      let total = null, pageCount = null;
-      for (let page = 1; page <= 10000; page++) {
-        const params = new URLSearchParams({
-          locale, status, page: String(page), pageSize: String(PAGE_SIZE)
-        });
-        const data = await request('GET', base + '?' + params);
-        const pagination = data?.pagination;
-        ensure(Array.isArray(data?.results) &&
-          Number(pagination?.page) === page && Number.isSafeInteger(pagination?.total) && pagination.total >= 0 &&
-          Number.isSafeInteger(pagination?.pageCount) && pagination.pageCount >= 0,
-          'Некорректная пагинация ' + field + '/' + id);
-        if (total === null) {
-          total = pagination.total;
-          pageCount = pagination.pageCount;
+      return readRelationPages(async (pageSize, previousTotal) => {
+        const base = '/content-manager/relations/' + uid + '/' +
+          encodeURIComponent(id) + '/' + field;
+        const result = [];
+        const unique = new Map();
+        let total = null, pageCount = null;
+        for (let page = 1; page <= 10000; page++) {
+          const params = new URLSearchParams({
+            locale, status, page: String(page), pageSize: String(pageSize)
+          });
+          const data = await request('GET', base + '?' + params);
+          const pagination = data?.pagination;
+          ensure(Array.isArray(data?.results) &&
+            Number(pagination?.page) === page && Number.isSafeInteger(pagination?.total) && pagination.total >= 0 &&
+            Number.isSafeInteger(pagination?.pageCount) && pagination.pageCount >= 0,
+            'Некорректная пагинация ' + field + '/' + id);
+          if (total === null) {
+            total = pagination.total;
+            ensure(previousTotal === null || previousTotal === total, 'Изменилось число связей при повторном чтении ' + field + '/' + id);
+            pageCount = pagination.pageCount;
+          }
+          ensure(total === pagination.total && pageCount === pagination.pageCount,
+            'Пагинация изменилась ' + field + '/' + id);
+          for (const item of data.results) {
+            ensure(validDocumentId(item?.documentId) && Number.isSafeInteger(item.id) && item.id > 0,
+              'Некорректная связь ' + field + '/' + id + '/' + locale + '/' + status);
+            if (item.locale && item.locale !== locale)
+              throw new RelationAnomaly(field, item.documentId, 'Связь с другой локалью: ' + locale + '/' + status +
+                '/' + field + ' (id=' + item.id + ', locale=' + item.locale + ')');
+            trackRelation(unique, item, page, total, () =>
+              new RelationAnomaly(field, item.documentId, 'Дубли связей: ' + locale + '/' + status + '/' + field +
+                ' (id=' + item.id + ', documentId=' + item.documentId + ')'));
+            result.push({ documentId: item.documentId, id: item.id, locale });
+          }
+          if (page >= pageCount) break;
+          ensure(page < 10000 && data.results.length > 0, 'Пустая промежуточная страница ' + field);
         }
-        ensure(total === pagination.total && pageCount === pagination.pageCount,
-          'Пагинация изменилась ' + field + '/' + id);
-        for (const item of data.results) {
-          ensure(validDocumentId(item?.documentId) && Number.isSafeInteger(item.id) && item.id > 0,
-            'Некорректная связь ' + field + '/' + id + '/' + locale + '/' + status);
-          if (item.locale && item.locale !== locale)
-            throw new RelationAnomaly(field, item.documentId, 'Связь с другой локалью: ' + locale + '/' + status +
-              '/' + field + ' (id=' + item.id + ', locale=' + item.locale + ')');
-          if (unique.has(item.documentId))
-            throw new RelationAnomaly(field, item.documentId, 'Дубли связей: ' + locale + '/' + status + '/' + field +
-              ' (id=' + item.id + ', documentId=' + item.documentId + ')');
-          unique.add(item.documentId);
-          result.push({ documentId: item.documentId, id: item.id, locale });
+        const knownMismatch = uid === UID && knownProductCount(field, locale, status, count) && total === 1;
+        ensure(result.length === total, 'Неполная пагинация связей ' + field + '/' + id);
+        if (uid === UID && total > 1)
+          throw new RelationAnomaly(field, result[1].documentId, 'Несколько to-one связей: ' + locale + '/' + status + '/' + field);
+        ensure(count == null || result.length === count || knownMismatch,
+          'Неполный набор связей ' + field + '/' + id + '/' + locale + '/' + status + ': count=' + count + ', total=' + total);
+        if (knownMismatch) {
+          const warning = { documentId: id, field, locale, status, count, total, productDocumentId: result[0].documentId };
+          if (!report.relationCountWarnings.some(item => same(item, warning))) {
+            report.relationCountWarnings.push(warning);
+            console.warn(TAG, 'Расхождение счётчиков relation', warning);
+          }
         }
-        if (page >= pageCount) break;
-        ensure(page < 10000 && data.results.length > 0, 'Пустая промежуточная страница ' + field);
-      }
-      const knownMismatch = uid === UID && knownProductCount(field, locale, status, count) && total === 1;
-      ensure(result.length === total, 'Неполная пагинация связей ' + field + '/' + id);
-      if (uid === UID && total > 1)
-        throw new RelationAnomaly(field, result[1].documentId, 'Несколько to-one связей: ' + locale + '/' + status + '/' + field);
-      ensure(count == null || result.length === count || knownMismatch,
-        'Неполный набор связей ' + field + '/' + id + '/' + locale + '/' + status + ': count=' + count + ', total=' + total);
-      if (knownMismatch) {
-        const warning = { documentId: id, field, locale, status, count, total, productDocumentId: result[0].documentId };
-        if (!report.relationCountWarnings.some(item => same(item, warning))) {
-          report.relationCountWarnings.push(warning);
-          console.warn(TAG, 'Расхождение счётчиков relation', warning);
-        }
-      }
-      return result.sort((a, b) => a.documentId.localeCompare(b.documentId));
+        return result.sort((a, b) => a.documentId.localeCompare(b.documentId));
+      }, { uid, documentId: id, field, locale, status }, report);
     }
-
 
     async function schemaCheck() {
       if (!schemaPromise) {
@@ -898,13 +933,13 @@
       return typeof value === 'string' && /^[a-z0-9]+$/i.test(value);
     }
 
-    async function readPages(path, params, validate, expectedCount = null, onPage = () => {}, parallel = false) {
+    async function readPages(path, params, validate, expectedCount = null, onPage = () => {}, parallel = false, pageSize = PAGE_SIZE, previousTotal = null) {
       const rows = [], seen = new Set();
       let total = null, pageCount = null;
       async function load(page) {
         guard();
         const qs = new URLSearchParams({
-          ...params, page: String(page), pageSize: String(PAGE_SIZE)
+          ...params, page: String(page), pageSize: String(pageSize)
         });
         return get(path + '?' + qs);
       }
@@ -916,14 +951,15 @@
           Number(p.page) === page, 'Неверная пагинация: ' + path);
         if (total === null) {
           total = p.total;
+          ensure(previousTotal === null || previousTotal === total, 'Изменилось число записей при повторном чтении: ' + path);
           pageCount = p.pageCount;
         }
         ensure(p.total === total && p.pageCount === pageCount &&
-          data.results.length <= PAGE_SIZE &&
+          data.results.length <= pageSize &&
           (page >= pageCount || data.results.length > 0),
           'Неполная или изменившаяся пагинация: ' + path);
         for (const raw of data.results) {
-          const row = validate(unwrap(raw));
+          const row = validate(unwrap(raw), page, total);
           const id = typeof row === 'string' ? row : row.documentId;
           ensure(validDocumentId(id) && !seen.has(id),
             'Дубль или неверный documentId: ' + path);
@@ -1046,20 +1082,21 @@
       const value = row.relations[field];
       if (value.ids !== null) return value.ids;
       report.relationFallbacks++;
-      const seen = new Set();
       const known = knownProductCount(field, locale, 'draft', value.count);
-      const ids = await readPages('/content-manager/relations/' + UID + '/' +
-        encodeURIComponent(row.documentId) + '/' + field, { locale, status: 'draft' }, item => {
-        ensure(Number.isSafeInteger(item?.id) && item.id > 0 && validDocumentId(item.documentId),
-          'Неверная relation: ' + row.documentId + '/' + field);
-        if (item.locale && item.locale !== locale)
-          throw new RelationAnomaly('Связь с другой локалью: ' + locale + '/' + field + '/' +
-            item.documentId + ' (id=' + item.id + ', locale=' + item.locale + ')');
-        if (seen.has(item.documentId))
-          throw new RelationAnomaly('Дубли в relation API: ' + locale + '/' + field + '/' + item.documentId);
-        seen.add(item.documentId);
-        return item.documentId;
-      });
+      const ids = await readRelationPages(async (pageSize, previousTotal) => {
+        const seen = new Map();
+        return readPages('/content-manager/relations/' + UID + '/' +
+          encodeURIComponent(row.documentId) + '/' + field, { locale, status: 'draft' }, (item, page, total) => {
+          ensure(Number.isSafeInteger(item?.id) && item.id > 0 && validDocumentId(item.documentId),
+            'Неверная relation: ' + row.documentId + '/' + field);
+          if (item.locale && item.locale !== locale)
+            throw new RelationAnomaly('Связь с другой локалью: ' + locale + '/' + field + '/' +
+              item.documentId + ' (id=' + item.id + ', locale=' + item.locale + ')');
+          trackRelation(seen, item, page, total, () =>
+            new RelationAnomaly('Дубли в relation API: ' + locale + '/' + field + '/' + item.documentId));
+          return item.documentId;
+        }, null, undefined, false, pageSize, previousTotal);
+      }, { uid: UID, documentId: row.documentId, field, locale, status: 'draft' }, report);
       if (ids.length > 1) throw new RelationAnomaly('Несколько to-one связей: ' + locale + '/' + field);
       ensure(value.count == null || ids.length === value.count || (known && ids.length === 1),
         'Неполный набор связей: ' + row.documentId + '/' + field);
