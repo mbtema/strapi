@@ -44,15 +44,15 @@ UI/UX разделён на `collection` (конкретные карточки)
 
 ## Strapi Admin — Workflows RU → KK
 
-Workflows Launcher (Alt+W), registry `extension/manifests/workflows.json`. Locale создаёт и публикует недостающие KK без копирования relations; существующие Published/Modified KK не обрабатываются Locale. Sync: Config → подтверждение → последовательная запись KK → проверка и CSV. Не создаёт отсутствующие локали.
+Workflows Launcher (Alt+W), registry `extension/manifests/workflows.json`. Locale создаёт и публикует недостающие KK без копирования relations; существующие Published/Modified KK не обрабатываются Locale. Sync: Config → подтверждение → последовательная запись KK → проверка каждой записи и CSV, без повторного полного аудита. Не создаёт отсутствующие локали. Общий GET limiter 4 → 2 → 4; при повторе одинакового ID на разных страницах Relations API — повторное чтение с pageSize=97.
 
 | Скрипт | Функция и архитектура |
 |---|---|
 | [`locale/product.js`](./extension/workflows/locale/product.js) | Нормализует KK-локали Product: создание, публикация Draft, проверка целостности и зависимостей, журнал, итоговый аудит и CSV. |
 | [`locale/attribute.js`](./extension/workflows/locale/attribute.js) | Нормализует KK-локали Attribute: создание/публикация, проверка записи и Published dependencies, checkpoint, аудит и отчёты. |
 | [`sync/products.js`](./extension/workflows/sync/products.js) | Зеркалирует согласованные поля, media и relations RU → KK, защищает переводы; Config с ограничителем GET, проверка каждой изменённой записи и CSV, без полного финального аудита. |
-| [`sync/attributes.js`](./extension/workflows/sync/attributes.js) | Синхронизирует бизнес-поля, media и связи, исключая price, label_sales, isInStock, key; журнал, проверка и итоговый Draft audit. |
-| [`sync/categories.js`](./extension/workflows/sync/categories.js) | Синхронизирует связи, active, custom и filters_app с сохранением переводов; Publish, проверка, итоговый Draft audit и CSV. |
+| [`sync/attributes.js`](./extension/workflows/sync/attributes.js) | Зеркалирует 32 из 36 бизнес-полей, включая media и связи; исключает price, label_sales, isInStock, key. Строгий контракт, журнал и проверка целостности. |
+| [`sync/categories.js`](./extension/workflows/sync/categories.js) | Синхронизирует согласованные поля и связи Category; сохраняет переводы filters_app и productsLabelFilter по ключам, защищает локализованный контент и баннеры. Legacy products, контрольный Publish и проверка целостности. |
 
 Прежние раздельные Config/Syncer и root locale не входят в активный runtime. Промпты перевода — [`promts/translator/`](./promts/translator). Подробные контракты и диагностика — [`promts/project/context.md`](./promts/project/context.md).
 
