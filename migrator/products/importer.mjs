@@ -7,7 +7,7 @@ const DESKTOP = resolve(process.env.USERPROFILE || homedir(), 'Desktop');
 process.chdir(DESKTOP);
 
 const CFG = {
-  strapi: 'http://10.10.3.80:1337',
+  strapi: 'https://strapi.monamie.kz',
   bitrix: 'https://www.monamie.kz',
   locale: 'ru',
   input: 'products-matched.csv',

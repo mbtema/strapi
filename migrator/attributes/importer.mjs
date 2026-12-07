@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 
 const CFG = {
-  strapi: 'http://10.10.3.80:1337',
+  strapi: 'https://strapi.monamie.kz',
   bitrix: 'https://www.monamie.kz',
   locale: 'ru',
   input: 'attributes-matched.csv',

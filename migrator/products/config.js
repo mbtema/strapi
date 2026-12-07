@@ -28,13 +28,17 @@
     throw Error('Запусти скрипт в Strapi Admin');
   }
 
-  const raw = localStorage.getItem('jwtToken');
-  if (!raw) throw Error('Не найден jwtToken');
-  let token;
-  try { token = JSON.parse(raw); } catch { token = raw; }
-  if (typeof token !== 'string' || !token) {
-    throw Error('Некорректный jwtToken');
-  }
+  const token = window.__tmStrapiAuth ? window.__tmStrapiAuth.getToken() : (() => {
+    try {
+      const raw = document.cookie.match(/(?:^|;\s*)jwtToken=([^;]+)/)?.[1];
+      if (!raw) return '';
+      const token = decodeURIComponent(raw).trim();
+      return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) ? token : '';
+    } catch {
+      return '';
+    }
+  })();
+  if (!token) throw Error('Не найден jwtToken');
 
   const headers = { Authorization: 'Bearer ' + token };
   const flat = item =>

@@ -210,23 +210,11 @@
     'verifyStatus'
   ];
 
-  const getAdminToken = () => {
-    const raw = localStorage.getItem('jwtToken');
-    if (!raw) return '';
-
-    try {
-      const parsed = JSON.parse(raw);
-      return typeof parsed === 'string' ? parsed : raw;
-    } catch {
-      return raw.replace(/^"|"$/g, '');
-    }
-  };
-
-  const adminToken = getAdminToken();
+  const adminToken = window.__tmStrapiAuth?.getToken() || '';
 
   if (!adminToken) {
     throw new Error(
-      '[products-category-mirror-sync] Не найден jwtToken в LocalStorage'
+      '[products-category-mirror-sync] Не найден jwtToken в Cookie'
     );
   }
 

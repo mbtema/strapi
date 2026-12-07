@@ -9,10 +9,8 @@
   if (!/^(?:api|plugin)::[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$/.test(uid) ||
       (id && !/^[a-zA-Z0-9]+$/.test(id))) throw Error('Некорректный UID или documentId');
 
-  let token = localStorage.getItem('jwtToken');
-  try { token = JSON.parse(token); } catch {}
-  if (typeof token !== 'string' || !token.trim()) throw Error('Не найден Admin jwtToken');
-  token = token.trim().replace(/^Bearer\s+/i, '');
+  const token = window.__tmStrapiAuth?.getToken() || '';
+  if (!token) throw Error('Не найден Admin jwtToken');
 
   const ds = window.__tmStrapiDesignSystem;
   if (!ds?.createToolStatus) throw Error('Обновите расширения через forceUpdate()');

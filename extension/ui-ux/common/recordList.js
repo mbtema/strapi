@@ -36,15 +36,7 @@
     let mappingPromise = null;
 
     function getAdminToken() {
-        const raw = localStorage.getItem('jwtToken');
-        if (!raw) return '';
-
-        try {
-            const parsed = JSON.parse(raw);
-            return typeof parsed === 'string' ? parsed : raw;
-        } catch {
-            return raw.replace(/^"|"$/g, '');
-        }
+        return window.__tmStrapiAuth?.getToken() || '';
     }
 
     function ensureStyle() {

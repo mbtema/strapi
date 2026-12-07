@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "manifests": [
+    "manifests/core.json",
     "manifests/ui-ux.json",
     "manifests/features.json"
   ]

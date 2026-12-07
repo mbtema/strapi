@@ -21,14 +21,9 @@
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   function adminToken() {
-    const raw = localStorage.getItem('jwtToken');
-    if (!raw) throw new Error('Не найден Admin JWT');
-    try {
-      const parsed = JSON.parse(raw);
-      return typeof parsed === 'string' ? parsed : raw;
-    } catch {
-      return raw.replace(/^"|"$/g, '');
-    }
+    const token = window.__tmStrapiAuth?.getToken() || '';
+    if (!token) throw new Error('Не найден Admin JWT');
+    return token;
   }
 
   function rows(json) {

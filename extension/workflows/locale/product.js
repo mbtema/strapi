@@ -7,7 +7,7 @@
   const attributeUid = 'api::attribute.attribute';
   const base = '/content-manager/collection-types';
   const journal = 'tmProductLocalePilotPendingV1';
-  const token = localStorage.getItem('jwtToken')?.replace(/^"|"$/g, '');
+  const token = window.__tmStrapiAuth?.getToken() || '';
   const pendingKey = 'tmProductLocalePendingV2';
   const runId = new Date().toISOString();
   const nativeFetch = window.fetch.bind(window);

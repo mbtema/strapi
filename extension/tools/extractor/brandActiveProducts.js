@@ -17,13 +17,7 @@
       throw new Error('Откройте конкретную запись Brand');
     }
 
-    const raw = localStorage.getItem('jwtToken');
-    let token;
-    try {
-      token = JSON.parse(raw);
-    } catch {
-      token = raw;
-    }
+    const token = window.__tmStrapiAuth?.getToken() || '';
 
     if (typeof token !== 'string' || !token) {
       throw new Error('Не найден Admin JWT');

@@ -98,10 +98,9 @@
 
 
   function token() {
-    let value = localStorage.getItem('jwtToken');
-    try { value = JSON.parse(value); } catch {}
-    ensure(typeof value === 'string' && value.trim(), 'Нет Admin jwtToken');
-    return value.trim().replace(/^Bearer\s+/i, '');
+    const value = window.__tmStrapiAuth?.getToken() || '';
+    ensure(value, 'Нет Admin jwtToken');
+    return value;
   }
 
 
@@ -775,10 +774,9 @@
     }
 
     function token() {
-      let value = localStorage.getItem('jwtToken');
-      try { value = JSON.parse(value); } catch {}
-      ensure(typeof value === 'string' && value.trim(), 'Нет Admin jwtToken');
-      return value.trim().replace(/^Bearer\s+/i, '');
+      const value = window.__tmStrapiAuth?.getToken() || '';
+      ensure(value, 'Нет Admin jwtToken');
+      return value;
     }
 
     function pump() {

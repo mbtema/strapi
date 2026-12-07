@@ -234,9 +234,7 @@
     }
 
     function getToken() {
-        const raw = localStorage.getItem('jwtToken');
-        if (!raw) return '';
-        try { return JSON.parse(raw); } catch { return raw; }
+        return window.__tmStrapiAuth?.getToken() || '';
     }
 
     function findRoot(input) {

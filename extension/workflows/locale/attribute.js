@@ -9,7 +9,7 @@
   const controlKey = 'attribute-control-verified';
   const controlLimit = 50;
   const externalPending = () => ['tmProductLocalePendingV2','tmProductLocalePilotPendingV1','tmAttributeSyncPending'].some(key=>localStorage.getItem(key)) || window.__tmAttributeSyncRunning;
-  const token = localStorage.getItem('jwtToken')?.replace(/^"|"$/g, '');
+  const token = window.__tmStrapiAuth?.getToken() || '';
   const pendingKey = 'tmAttributeLocalePendingV1';
   const runId = new Date().toISOString();
   const nativeFetch = window.fetch.bind(window);

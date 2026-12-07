@@ -69,14 +69,7 @@
     }
 
     function getToken() {
-        const raw = localStorage.getItem('jwtToken');
-        if (!raw) return '';
-        try {
-            const parsed = JSON.parse(raw);
-            return typeof parsed === 'string' ? parsed : '';
-        } catch {
-            return raw;
-        }
+        return window.__tmStrapiAuth?.getToken() || '';
     }
 
     async function load(entry) {

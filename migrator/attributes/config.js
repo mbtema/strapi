@@ -27,16 +27,16 @@
   window.attributesConfigStop = false;
 
   try {
-    const stored = localStorage.getItem('jwtToken');
-    let token = AUTH.jwtToken.trim();
-    if (!token && stored) {
+    const token = AUTH.jwtToken.trim() || (window.__tmStrapiAuth ? window.__tmStrapiAuth.getToken() : (() => {
       try {
-        const parsed = JSON.parse(stored);
-        token = typeof parsed === 'string' ? parsed : '';
+        const raw = document.cookie.match(/(?:^|;\s*)jwtToken=([^;]+)/)?.[1];
+        if (!raw) return '';
+        const token = decodeURIComponent(raw).trim();
+        return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) ? token : '';
       } catch {
-        token = stored;
+        return '';
       }
-    }
+    })());
     if (!token) throw Error('Не найден jwtToken: заполни AUTH.jwtToken или войди в Strapi Admin');
 
     const headers = {

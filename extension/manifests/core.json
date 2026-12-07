@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "extensions": [
+    {
+      "id": "auth",
+      "path": "core/auth.js",
+      "version": "1.0.0",
+      "enabled": true
+    }
+  ]
+}
