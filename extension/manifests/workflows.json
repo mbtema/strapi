@@ -28,6 +28,10 @@
     {
       "file": "catalog/groupMirror.js",
       "group": "catalog"
+    },
+    {
+      "file": "migrator/product.js",
+      "group": "migrator"
     }
   ]
 }

@@ -16,8 +16,8 @@
   }, {
     root: 'workflows',
     title: 'Workflows',
-    groups: ['locale', 'sync', 'catalog'],
-    pathPattern: /^(?:locale|catalog|sync(?:\/(?:config|syncer))?)\/[a-z][a-zA-Z0-9-]*\.js$/
+    groups: ['locale', 'sync', 'catalog', 'migrator'],
+    pathPattern: /^(?:locale|catalog|migrator|sync(?:\/(?:config|syncer))?)\/[a-z][a-zA-Z0-9-]*\.js$/
   }];
   let current = null;
   let opening = false;
