@@ -33,5 +33,13 @@
     if (formId && formId !== id) throw new Error('Bitrix вернул другой ID товара');
     return { id, name, doc };
   }
-  window.__tmBitrix = Object.freeze({ parseProductUrl, readProductCard });
+  async function readProductImage(url){
+    if(typeof window.__tmBitrixReadImage!=='function')throw Error('Обновите strapi-extensions в Tampermonkey до версии 1.8.0');
+    const {mime,base64}=JSON.parse(await window.__tmBitrixReadImage(url));
+    if(!['image/jpeg','image/png','image/webp','image/gif'].includes(mime)||typeof base64!=='string'||base64.length>Math.ceil(20*1024*1024/3)*4)throw Error('Некорректный ответ Bitrix Media');
+    const binary=atob(base64);
+    if(!binary.length||binary.length>20*1024*1024)throw Error('Некорректный размер Bitrix Media');
+    return new Blob([Uint8Array.from(binary,x=>x.charCodeAt(0))],{type:mime});
+  }
+  window.__tmBitrix = Object.freeze({ parseProductUrl, readProductCard, readProductImage });
 })();

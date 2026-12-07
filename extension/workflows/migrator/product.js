@@ -126,6 +126,96 @@
   for(const field of model.fields) if(field==='active'||!model.filled(product,field)) source[field]=capture(readers[field]);
   return source;
 }
+  function createTransfer(model,request,bitrix,id,report,guard,progress){
+  const path='/content-manager/collection-types/api::product.product/'+encodeURIComponent(id);
+  const fields=model.fields,media=new Set(['detail_picture','preview_picture','pictures']);
+  function value(product,field){
+    const v=product[field];
+    return field==='pictures'?(v??[]).map(x=>x.id):media.has(field)?v?.id??null:v;
+  }
+  function snapshot(product){
+    if(typeof product.updatedAt!=='string'||!product.updatedAt)throw Error('Не подтверждён updatedAt товара');
+    return JSON.stringify([product.id,product.name,product.updatedAt,...fields.map(f=>value(product,f))]);
+  }
+  async function read(status='draft'){
+    const json=await request(path+'?locale=ru&status='+status);
+    const data=json.data??json;
+    if(status==='draft')return model.validate(data,id);
+    if(data?.documentId!==id||data.locale!=='ru'||!data.publishedAt||Number.isNaN(Date.parse(data.publishedAt)))throw Error('Не подтверждена опубликованная RU-версия');
+    model.validate({...data,publishedAt:null},id);
+    return data;
+  }
+  function verify(product,expected){
+    for(const field of fields)if(JSON.stringify(value(product,field))!==JSON.stringify(expected[field]))throw Error('Не совпадает поле '+field);
+  }
+  async function apply(before,rows){
+    const planned=rows.filter(r=>['fill','upload','sync'].includes(r.action));
+    if(!planned.length||rows.some(r=>r.action==='unavailable')||planned.some(r=>!fields.includes(r.field)))throw Error('Нет подтверждённого плана миграции');
+    const expected=Object.fromEntries(fields.map(f=>[f,value(before,f)])),payload={},uploadedByUrl=new Map();
+    const imageCount=planned.reduce((n,r)=>n+(r.action==='upload'?(r.field==='pictures'?r.source.length:1):0),0);
+    let done=0;
+    async function unchanged(){
+      guard();
+      if(snapshot(await read())!==snapshot(before))throw Error('Карточка изменилась после сравнения; запись отменена');
+      guard();
+    }
+    await unchanged();
+    async function upload(url,field,order){
+      if(uploadedByUrl.has(url)){progress('Upload',++done,imageCount,field+' · повторное использование Media');return uploadedByUrl.get(url);}
+      guard();
+      progress('Upload',done,imageCount,field+' · получение оригинала');
+      const blob=await bitrix.readProductImage(url);
+      const ext={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'}[blob.type];
+      if(!ext||!blob.size||blob.size>20*1024*1024)throw Error('Некорректный файл '+field);
+      guard();
+      const filename='bitrix-'+report.bitrixId+'-'+field+(order?'-'+String(order).padStart(2,'0'):'')+'-'+url.split('/').pop().replace(/\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,80)+'.'+ext;
+      const form=new FormData();
+      form.append('files',blob,filename);
+      report.writePhase='upload';
+      report.pendingUpload=filename;
+      const result=await request('/upload',{method:'POST',body:form});
+      const mediaId=Array.isArray(result)&&result.length===1?result[0]?.id:null;
+      if(!Number.isSafeInteger(mediaId)||mediaId<=0)throw Error('Upload не вернул Media ID: '+filename);
+      report.uploads.push({field,order,url,id:mediaId,filename});
+      report.pendingUpload=null;
+      uploadedByUrl.set(url,mediaId);
+      progress('Upload',++done,imageCount,field+' · Media #'+mediaId);
+      return mediaId;
+    }
+    for(const row of planned){
+      if(row.action!=='upload')payload[row.field]=row.source;
+      else if(row.field==='pictures'){
+        payload.pictures=[];
+        for(const [index,image] of row.source.entries())payload.pictures.push(await upload(image.url,row.field,index+1));
+      }else payload[row.field]=await upload(row.source,row.field,0);
+      expected[row.field]=payload[row.field];
+    }
+    await unchanged();
+    report.payload=payload;
+    report.writePhase='save';
+    progress('Save',0,1,'Сохранение '+Object.keys(payload).length+' полей');
+    await request(path+'?locale=ru',{method:'PUT',body:JSON.stringify(payload)});
+    const saved=await read();
+    verify(saved,expected);
+    report.saved=true;
+    progress('Save → Verify',1,1,'Все семь полей проверены');
+    guard();
+    const fresh=await read();
+    if(snapshot(fresh)!==snapshot(saved))throw Error('Карточка изменилась перед Publish');
+    guard();
+    report.writePhase='publish';
+    progress('Publish',0,1,'Публикация RU');
+    await request(path+'/actions/publish?locale=ru',{method:'POST',body:'{}'});
+    const published=await read('published');
+    verify(published,expected);
+    report.published=true;
+    report.publishedAt=published.publishedAt;
+    report.writePhase='complete';
+    progress('Publish → Verify',1,1,'Опубликованные поля проверены');
+    return {changed:Object.keys(payload),publishedAt:published.publishedAt};
+  }
+  return {read,apply,verify,snapshot};
+}
   await (async function run(model,extract) {
   const route=()=>{
     const id=decodeURIComponent(location.pathname).match(/^\/admin\/content-manager\/collection-types\/api::product\.product\/([a-z0-9]+)\/?$/i)?.[1];
@@ -137,11 +227,16 @@
   const checkPage=expected=>{
     if(route()!==expected)throw Error('Открыт другой товар или локаль');
   };
-  let ui,close,read,input,config;
-  const report={status:'config',startedAt:new Date().toISOString()};
+  const checkForm=()=>{
+    const save=[...document.querySelectorAll('main button')].find(b=>['Save','Сохранить'].includes(b.textContent.trim())&&b.getClientRects().length);
+    if(save&&!save.disabled&&save.getAttribute('aria-disabled')!=='true')throw Error('Сначала сохраните изменения в форме CMS');
+  };
+  let ui,close,read,input,config,applyButton;
+  const report={status:'config',startedAt:new Date().toISOString(),uploads:[],saved:false,published:false};
   window.productMigratorReport=report;
   try {
     const id=route();
+    checkForm();
     const bitrix=window.__tmBitrix, ds=window.__tmStrapiDesignSystem;
     if(!bitrix?.readProductCard||!ds?.createToolStatus)throw Error('Выполните forceUpdate()');
     const token=window.__tmStrapiAuth?.getToken();
@@ -150,7 +245,7 @@
     report.locale='ru';
     ui=ds.createToolStatus('Product Migrator');
     ui.phase.textContent='Config';
-    ui.detail.textContent='Вставьте ссылку на соответствующий товар в Bitrix Admin. На этом этапе только чтение.';
+    ui.detail.textContent='Вставьте ссылку на соответствующий товар в Bitrix Admin. Сначала сравнение, затем подтверждение переноса и публикации.';
     ui.progress.hidden=true;
     config=document.createElement('div');
     config.className='tm-ds-launcher-field';
@@ -188,10 +283,21 @@
     ui.progress.hidden=false;
     ui.setProgress(0,2);
     ui.phase.textContent='Read · Strapi';
-    const response=await fetch('/content-manager/collection-types/api::product.product/'+encodeURIComponent(id)+'?locale=ru&status=draft',{headers:{Authorization:'Bearer '+token,Accept:'application/json'},credentials:'include',cache:'no-store'});
-    if(!response.ok)throw Error('Strapi HTTP '+response.status);
-    const json=await response.json();
-    const product=model.validate(json.data??json,id);
+    const request=async(path,options={})=>{
+      const headers={Authorization:'Bearer '+token,Accept:'application/json'};
+      if(typeof options.body==='string')headers['Content-Type']='application/json';
+      const response=await fetch(path,{...options,headers,credentials:'include',cache:'no-store'});
+      if(!response.ok)throw Error((options.method||'GET')+' '+path+' · HTTP '+response.status+' '+(await response.text()).slice(0,400));
+      if(response.status===204)return null;
+      return response.json();
+    };
+    const guard=()=>{checkPage(id);checkForm();};
+    const transfer=createTransfer(model,request,bitrix,id,report,guard,(phase,done,total,detail)=>{
+      ui.phase.textContent=phase;
+      ui.setProgress(done,total);
+      ui.detail.textContent=detail;
+    });
+    const product=await transfer.read();
     ui.setProgress(1,2);
     ui.phase.textContent='Read · Bitrix';
     const card=await bitrix.readProductCard(url);
@@ -238,15 +344,48 @@
     }
     console.table(rows.map(r=>({field:r.field,action:r.action,strapi:display(r.current,r.field),bitrix:display(r.source,r.field),reason:r.reason})));
     console.info('[Product Migrator] Preview',report);
+    if(!changes||unavailable){
+      report.status=unavailable?'blocked':'unchanged';
+      ui.detail.textContent+='\n'+(unavailable?'Перенос заблокирован: не все поля источника подтверждены.':'Изменений нет. Публикация не требуется.');
+      return;
+    }
+    if(rows.some(r=>r.action==='upload')&&typeof window.__tmBitrixReadImage!=='function'){
+      report.status='blocked';
+      ui.detail.textContent+='\nОбновите Tampermonkey до версии 1.8.0 для переноса изображений.';
+      return;
+    }
+    ui.detail.textContent+='\nБудет сохранён и опубликован текущий RU Draft целиком.';
+    close.textContent='Отмена';
+    close.disabled=false;
+    applyButton=ui.button('Перенести и опубликовать');
+    applyButton.classList.add('tm-ds-button-primary');
+    const confirmed=await new Promise(resolve=>{
+      close.onclick=()=>resolve(false);
+      applyButton.onclick=()=>resolve(true);
+    });
+    applyButton.remove();
+    close.disabled=true;
+    if(!confirmed){report.status='cancelled';ui.close();return;}
+    table.remove();
+    report.status='running';
+    const result=await transfer.apply(product,rows);
+    report.status='completed';
+    report.result=result;
+    ui.phase.textContent='Миграция завершена';
+    ui.detail.textContent='Изменено полей: '+result.changed.length+' / 7\nЗагружено Media: '+report.uploads.length+'\nRU опубликован и проверен.';
+    close.textContent='Обновить карточку';
+    close.disabled=false;
+    close.onclick=()=>location.reload();
+    console.info('[Product Migrator] Completed',report);
   } catch(error) {
-    report.status='error';report.error=error.message;
+    report.status=report.writePhase?'verification_required':'error';report.error=error.message;
     console.error('[Product Migrator]',error);
-    if(ui){ui.phase.textContent='Ошибка';ui.detail.textContent=error.message+'\nДанные не изменены.';}
+    if(ui){ui.phase.textContent='Ошибка';ui.detail.textContent=error.message+(report.writePhase?'\nЭтап: '+report.writePhase+'. Запись могла выполниться. Проверьте карточку и Media Library перед повтором.':'\nЗапись не выполнялась.');}
     else alert(error.message);
   } finally {
     report.finishedAt=new Date().toISOString();
-    config?.remove();read?.remove();
-    if(ui?.dialog.open&&close)ui.finish(close);
+    config?.remove();read?.remove();applyButton?.remove();
+    if(ui?.dialog.open&&close&&report.status!=='completed')ui.finish(close);
   }
 })(productCompare(), extract);
 })();

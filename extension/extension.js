@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         strapi-extensions
-// @version      1.7.0
+// @version      1.8.0
 // @description  Загружает и обновляет рабочие Strapi extensions из GitHub manifests
 // @match        https://strapi.monamie.kz/admin
 // @match        https://strapi.monamie.kz/admin/*
@@ -106,6 +106,42 @@
       } catch (error) {
         finish(new Error('Bitrix: не удалось запустить запрос — ' + error.message));
       }
+    });
+  }
+
+  function readBitrixImage(value) {
+    return new Promise((resolve,reject)=>{
+      if(!/^https:\/\/strapi\.monamie\.kz\/admin\/content-manager\/collection-types\/api(?:::|%3A%3A)product\.product\/[a-z0-9]+\/?(?:[?#]|$)/i.test(location.href))return reject(Error('Откройте карточку Product в Strapi'));
+      let u;
+      try{if(typeof value!=='string')throw Error();u=new URL(value);}catch{return reject(Error('Некорректный URL изображения'));}
+      if(u.origin!=='https://www.monamie.kz'||u.username||u.password||u.search||u.hash||!/^\/upload\/iblock\/(?!resize_cache\/)[^?#]+\.(?:jpe?g|png|webp|gif)$/i.test(u.pathname)||/%2f|%5c/i.test(u.pathname))return reject(Error('Разрешены только оригинальные изображения Bitrix'));
+      const url=u.href,max=20*1024*1024;
+      let request,settled=false;
+      const timer=setTimeout(()=>{finish(Error('Bitrix Media: таймаут'));try{request?.abort();}catch{}},30000);
+      function finish(error,result){if(settled)return;settled=true;clearTimeout(timer);if(error)reject(error);else resolve(result);}
+      try{
+        request=GM_xmlhttpRequest({
+          method:'GET',url,anonymous:true,redirect:'error',responseType:'arraybuffer',timeout:30000,
+          onprogress(event){if(event.loaded>max||event.total>max){finish(Error('Bitrix Media: размер превышает 20 МБ'));try{request?.abort();}catch{}}},
+          onload(response){
+            try{
+              if(response.status!==200||response.finalUrl!==url)throw Error('Bitrix Media: HTTP '+response.status+' или изменённый URL');
+              const mime=(response.responseHeaders||'').match(/^content-type:\s*([^;\r\n]+)/im)?.[1].trim().toLowerCase();
+              if(!['image/jpeg','image/png','image/webp','image/gif'].includes(mime))throw Error('Bitrix Media: неподдерживаемый MIME '+mime);
+              const bytes=new Uint8Array(response.response);
+              if(!bytes.length||bytes.length>max)throw Error('Bitrix Media: некорректный размер');
+              const at=(offset,values)=>values.every((v,i)=>bytes[offset+i]===v);
+              if(!(mime==='image/jpeg'&&at(0,[255,216,255])||mime==='image/png'&&at(0,[137,80,78,71,13,10,26,10])||mime==='image/gif'&&at(0,[71,73,70,56])||mime==='image/webp'&&at(0,[82,73,70,70])&&at(8,[87,69,66,80])))throw Error('Bitrix Media: содержимое не соответствует MIME');
+              let binary='';
+              for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+              finish(null,JSON.stringify({mime,base64:btoa(binary)}));
+            }catch(error){finish(error);}
+          },
+          onerror(){finish(Error('Bitrix Media: ошибка запроса или перенаправление'));},
+          ontimeout(){finish(Error('Bitrix Media: таймаут'));},
+          onabort(){finish(Error('Bitrix Media: запрос отменён'));}
+        });
+      }catch(error){finish(error);}
     });
   }
 
@@ -546,6 +582,7 @@
   }
 
   unsafeWindow.__tmBitrixReadProductCard = readBitrixProductCard;
+  unsafeWindow.__tmBitrixReadImage = readBitrixImage;
 
   const cache = readCache();
 
