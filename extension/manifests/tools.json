@@ -14,6 +14,10 @@
       "group": "pusher"
     },
     {
+      "file": "pusher/relationCleanup.js",
+      "group": "pusher"
+    },
+    {
       "file": "service/dom.js",
       "group": "service"
     },
