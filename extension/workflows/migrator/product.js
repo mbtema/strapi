@@ -126,12 +126,119 @@
   for(const field of model.fields) if(field==='active'||!model.filled(product,field)) source[field]=capture(readers[field]);
   return source;
 }
-  function createTransfer(model,request,bitrix,id,report,guard,progress){
+  function categoryTools(request,id,report) {
+  const uid='api::category.category', base='/content-manager/collection-types/'+uid;
+  const valid=row=>Number.isSafeInteger(row?.id)&&row.id>0&&typeof row.documentId==='string'&&/^[a-z0-9]+$/i.test(row.documentId)&&row.locale==='ru';
+  const ids=rows=>rows.map(r=>r.documentId).sort();
+  function paths(doc) {
+    const selects=doc.querySelectorAll('select[name^="IBLOCK_SECTION"]');
+    if(selects.length!==1)throw Error('Не удалось однозначно определить список разделов Bitrix');
+    const stack=[],selected=[],seen=new Set();
+    for(const option of selects[0].options){
+      if(option.value==='0')continue;
+      const match=option.textContent.match(/^\s*((?:\.\s*)+)(.+?)\s*$/u);
+      if(!match||!/^[1-9]\d*$/.test(option.value))throw Error('Неизвестный формат раздела Bitrix');
+      const depth=(match[1].match(/\./g)||[]).length,name=match[2].trim();
+      if(depth>stack.length+1||!name)throw Error('Нарушена вложенность разделов Bitrix');
+      stack.length=depth-1;stack.push(name);
+      if(option.selected){
+        if(seen.has(option.value))throw Error('Дубликат выбранного раздела Bitrix');
+        seen.add(option.value);
+        selected.push({bitrixId:option.value,title:stack.join(' / ')});
+      }
+    }
+    if(!selected.length)throw Error('В Bitrix нет выбранных разделов');
+    return selected;
+  }
+  async function readRelations(product,status){
+    const raw=product.categories;
+    const inline=raw&&Object.hasOwn(raw,'data')?raw.data:raw;
+    const count=inline===null?0:Array.isArray(inline)?inline.length:inline?.count;
+    if(!Number.isSafeInteger(count)||count<0)throw Error('Не подтверждён count Product.categories');
+    if(count===0)return [];
+    async function readPages(size,previousTotal=null){
+      let total=null,pages=null;
+      const rows=[],seen=new Map();
+      for(let page=1;page<=10000;page++){
+        const query=new URLSearchParams({locale:'ru',status,page:String(page),pageSize:String(size)});
+        const result=await request('/content-manager/relations/api::product.product/'+encodeURIComponent(id)+'/categories?'+query);
+        const p=result?.pagination;
+        if(!Array.isArray(result?.results)||p?.page!==page||!Number.isSafeInteger(p.total)||p.total<0||!Number.isSafeInteger(p.pageCount)||p.pageCount<0)throw Error('Некорректная пагинация categories');
+        if(total===null){total=p.total;pages=p.pageCount;if(previousTotal!==null&&total!==previousTotal)throw Error('Изменилось количество categories');}
+        if(p.total!==total||p.pageCount!==pages||total!==count)throw Error('Несовпадение count и pagination.total categories');
+        for(const row of result.results){
+          if(!valid(row))throw Error('Некорректная RU-связь categories');
+          const old=seen.get(row.documentId);
+          if(old){
+            if(size===100&&old.id===row.id&&old.page!==page){
+              console.warn('[Product Migrator] Повторное чтение categories с pageSize=97');
+              return readPages(97,total);
+            }
+            throw Error('Дубликат связи categories: '+row.documentId);
+          }
+          seen.set(row.documentId,{id:row.id,page});
+          rows.push({id:row.id,documentId:row.documentId,locale:'ru',title:row.title||row.name||row.documentId});
+        }
+        if(page>=pages)break;
+        if(page===10000||!result.results.length)throw Error('Неполная пагинация categories');
+      }
+      if(rows.length!==total||new Set(rows.map(r=>r.id)).size!==total)throw Error('Получены не все categories');
+      return rows;
+    }
+    return readPages(100);
+  }
+  async function published(documentId){
+    const result=await request(base+'/'+encodeURIComponent(documentId)+'?locale=ru&status=published',{optional:true});
+    if(result===null||result.data===null)return null;
+    const row=result.data;
+    if(!row||!Object.keys(row).length)return null;
+    if(!valid(row)||row.documentId!==documentId||!row.publishedAt)throw Error('Не подтверждена Published Category: '+documentId);
+    return row;
+  }
+  async function resolve(sections){
+    const result=[],seen=new Set();
+    for(const section of sections){
+      const query=new URLSearchParams({locale:'ru',page:'1',pageSize:'100','filters[title][$eq]':section.title});
+      const data=await request(base+'?'+query);
+      if(!Array.isArray(data?.results)||!Number.isSafeInteger(data.pagination?.total)||data.pagination.total!==data.results.length||data.pagination.page!==1||data.pagination.pageCount>1)throw Error('Неполный поиск Category: '+section.title);
+      const matches=data.results.filter(row=>row.title===section.title&&row.custom===false);
+      if(matches.length!==1)throw Error('Category: '+section.title+' · совпадений '+matches.length);
+      const item=matches[0];
+      if(!valid(item)||item.publishedAt!==null||seen.has(item.documentId))throw Error('Некорректная Draft Category: '+section.title);
+      seen.add(item.documentId);
+      const live=await published(item.documentId);
+      if(!live||live.title!==section.title||live.custom!==false)throw Error('Нет соответствующей Published Category: '+section.title);
+      result.push({id:item.id,documentId:item.documentId,locale:'ru',title:item.title,bitrixId:section.bitrixId});
+    }
+    return result;
+  }
+  function compare(current,targets,sections){
+    const have=new Set(ids(current)),missing=targets.filter(row=>!have.has(row.documentId));
+    return {field:'categories',action:missing.length?'connect':'keep',current,source:targets,missing,sections};
+  }
+  async function recheck(row){
+    if(!row||row.action==='unavailable')throw Error('Не подтверждён план categories');
+    const fresh=await resolve(row.sections);
+    if(JSON.stringify(fresh)!==JSON.stringify(row.source))throw Error('Категории изменились после сравнения; запись отменена');
+  }
+  async function expectedPublished(rows,required){
+    const result=[];
+    report.unpublishedCategories=[];
+    for(const documentId of rows){
+      if(await published(documentId))result.push(documentId);
+      else if(required.includes(documentId))throw Error('Целевая Category больше не опубликована: '+documentId);
+      else report.unpublishedCategories.push(documentId);
+    }
+    return result.sort();
+  }
+  return {paths,resolve,readRelations,compare,recheck,expectedPublished,ids};
+}
+  function createTransfer(model,request,bitrix,id,report,guard,progress,categories){
   const path='/content-manager/collection-types/api::product.product/'+encodeURIComponent(id);
-  const fields=model.fields,media=new Set(['detail_picture','preview_picture','pictures']);
+  const fields=[...model.fields,'categories'],media=new Set(['detail_picture','preview_picture','pictures']);
   function value(product,field){
     const v=product[field];
-    return field==='pictures'?(v??[]).map(x=>x.id):media.has(field)?v?.id??null:v;
+    return field==='categories'?categories.ids(v):field==='pictures'?(v??[]).map(x=>x.id):media.has(field)?v?.id??null:v;
   }
   function snapshot(product){
     if(typeof product.updatedAt!=='string'||!product.updatedAt)throw Error('Не подтверждён updatedAt товара');
@@ -140,16 +247,18 @@
   async function read(status='draft'){
     const json=await request(path+'?locale=ru&status='+status);
     const data=json.data??json;
-    if(status==='draft')return model.validate(data,id);
-    if(data?.documentId!==id||data.locale!=='ru'||!data.publishedAt||Number.isNaN(Date.parse(data.publishedAt)))throw Error('Не подтверждена опубликованная RU-версия');
-    model.validate({...data,publishedAt:null},id);
-    return data;
+    if(status==='draft')model.validate(data,id);
+    else {
+      if(data?.documentId!==id||data.locale!=='ru'||!data.publishedAt||Number.isNaN(Date.parse(data.publishedAt)))throw Error('Не подтверждена опубликованная RU-версия');
+      model.validate({...data,publishedAt:null},id);
+    }
+    return {...data,categories:await categories.readRelations(data,status)};
   }
   function verify(product,expected){
     for(const field of fields)if(JSON.stringify(value(product,field))!==JSON.stringify(expected[field]))throw Error('Не совпадает поле '+field);
   }
   async function apply(before,rows){
-    const planned=rows.filter(r=>['fill','upload','sync'].includes(r.action));
+    const planned=rows.filter(r=>['fill','upload','sync','connect'].includes(r.action));
     if(!planned.length||rows.some(r=>r.action==='unavailable')||planned.some(r=>!fields.includes(r.field)))throw Error('Нет подтверждённого плана миграции');
     const expected=Object.fromEntries(fields.map(f=>[f,value(before,f)])),payload={},uploadedByUrl=new Map();
     const imageCount=planned.reduce((n,r)=>n+(r.action==='upload'?(r.field==='pictures'?r.source.length:1):0),0);
@@ -159,7 +268,9 @@
       if(snapshot(await read())!==snapshot(before))throw Error('Карточка изменилась после сравнения; запись отменена');
       guard();
     }
+    const categoryRow=rows.find(r=>r.field==='categories');
     await unchanged();
+    await categories.recheck(categoryRow);
     async function upload(url,field,order){
       if(uploadedByUrl.has(url)){progress('Upload',++done,imageCount,field+' · повторное использование Media');return uploadedByUrl.get(url);}
       guard();
@@ -183,6 +294,11 @@
       return mediaId;
     }
     for(const row of planned){
+      if(row.field==='categories'){
+        payload.categories={connect:row.missing.map(({id,documentId,locale})=>({id,documentId,locale,isTemporary:true})),disconnect:[]};
+        expected.categories=[...new Set([...expected.categories,...categories.ids(row.missing)])].sort();
+        continue;
+      }
       if(row.action!=='upload')payload[row.field]=row.source;
       else if(row.field==='pictures'){
         payload.pictures=[];
@@ -190,6 +306,8 @@
       }else payload[row.field]=await upload(row.source,row.field,0);
       expected[row.field]=payload[row.field];
     }
+    await categories.recheck(categoryRow);
+    const publishedCategories=await categories.expectedPublished(expected.categories,categories.ids(categoryRow.source));
     await unchanged();
     report.payload=payload;
     report.writePhase='save';
@@ -198,7 +316,7 @@
     const saved=await read();
     verify(saved,expected);
     report.saved=true;
-    progress('Save → Verify',1,1,'Все семь полей проверены');
+    progress('Save → Verify',1,1,'Все восемь полей проверены');
     guard();
     const fresh=await read();
     if(snapshot(fresh)!==snapshot(saved))throw Error('Карточка изменилась перед Publish');
@@ -207,7 +325,7 @@
     progress('Publish',0,1,'Публикация RU');
     await request(path+'/actions/publish?locale=ru',{method:'POST',body:'{}'});
     const published=await read('published');
-    verify(published,expected);
+    verify(published,{...expected,categories:publishedCategories});
     report.published=true;
     report.publishedAt=published.publishedAt;
     report.writePhase='complete';
@@ -286,17 +404,20 @@
     const request=async(path,options={})=>{
       const headers={Authorization:'Bearer '+token,Accept:'application/json'};
       if(typeof options.body==='string')headers['Content-Type']='application/json';
-      const response=await fetch(path,{...options,headers,credentials:'include',cache:'no-store'});
+      const {optional,...fetchOptions}=options;
+      const response=await fetch(path,{...fetchOptions,headers,credentials:'include',cache:'no-store'});
+      if(optional&&response.status===404)return null;
       if(!response.ok)throw Error((options.method||'GET')+' '+path+' · HTTP '+response.status+' '+(await response.text()).slice(0,400));
       if(response.status===204)return null;
       return response.json();
     };
     const guard=()=>{checkPage(id);checkForm();};
+    const categories=categoryTools(request,id,report);
     const transfer=createTransfer(model,request,bitrix,id,report,guard,(phase,done,total,detail)=>{
       ui.phase.textContent=phase;
       ui.setProgress(done,total);
       ui.detail.textContent=detail;
-    });
+    },categories);
     const product=await transfer.read();
     ui.setProgress(1,2);
     ui.phase.textContent='Read · Bitrix';
@@ -306,7 +427,17 @@
     ui.phase.textContent='Compare';
     const source=extract(card,product,model);
     const rows=model.compare(product,source);
-    const changes=rows.filter(r=>['fill','upload','sync'].includes(r.action)).length;
+    ui.phase.textContent='Compare · categories';
+    try{
+      const sections=categories.paths(card.doc);
+      report.bitrixSections=sections;
+      const targets=await categories.resolve(sections);
+      rows.push(categories.compare(product.categories,targets,sections));
+    }catch(error){
+      rows.push({field:'categories',action:'unavailable',current:product.categories,reason:error.message});
+    }
+    checkPage(id);
+    const changes=rows.filter(r=>['fill','upload','sync','connect'].includes(r.action)).length;
     const unavailable=rows.filter(r=>r.action==='unavailable').length;
     report.status='preview';
     report.bitrixId=card.id;
@@ -315,12 +446,12 @@
     report.fields=rows;
     report.changes=changes;
     report.unavailable=unavailable;
-    const labels={keep:'Сохранить',fill:'Заполнить',upload:'Загрузить',sync:'Синхронизировать',empty:'Пусто в Bitrix',unavailable:'Не подтверждено'};
+    const labels={keep:'Сохранить',fill:'Заполнить',upload:'Загрузить',sync:'Синхронизировать',connect:'Добавить связи',empty:'Пусто в Bitrix',unavailable:'Не подтверждено'};
     const display=(value,field)=>{
       if(value===undefined)return '—';
       if(value===null||value===''||(Array.isArray(value)&&!value.length))return 'Пусто';
       if(typeof value==='boolean')return String(value);
-      if(Array.isArray(value))return value.length+' изображений';
+      if(Array.isArray(value))return field==='categories'?value.map(x=>x.title||x.documentId).join('\n'):value.length+' изображений';
       if(typeof value==='object')return value.name||'Media #'+value.id;
       if(field==='detail_text')return value.trim()?value.length+' символов HTML':'Пусто';
       return value;
@@ -338,7 +469,7 @@
       const detail=document.createElement('div');
       detail.className='tm-ds-meta';
       detail.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;padding:var(--tm-ds-space2)';
-      detail.textContent='Strapi: '+display(row.current,row.field)+'\nBitrix: '+display(row.source,row.field)+(row.reason?'\n'+row.reason:'')+(row.action==='keep'&&row.field!=='active'?'\nЗаполненное поле не сравнивается и не изменяется.':'');
+      detail.textContent='Strapi: '+display(row.current,row.field)+'\nBitrix: '+display(row.source,row.field)+(row.reason?'\n'+row.reason:'')+(row.field==='categories'&&row.missing?'\nДобавить: '+row.missing.length+' · Существующие связи сохраняются.':row.action==='keep'&&row.field!=='active'?'\nЗаполненное поле не сравнивается и не изменяется.':'');
       item.append(summary,detail);
       table.append(item);
     }
@@ -372,7 +503,7 @@
     report.status='completed';
     report.result=result;
     ui.phase.textContent='Миграция завершена';
-    ui.detail.textContent='Изменено полей: '+result.changed.length+' / 7\nЗагружено Media: '+report.uploads.length+'\nRU опубликован и проверен.';
+    ui.detail.textContent='Изменено полей: '+result.changed.length+' / '+rows.length+'\nЗагружено Media: '+report.uploads.length+'\nRU опубликован и проверен.'+(report.unpublishedCategories?.length?'\nСохранённые Draft-категории без Published: '+report.unpublishedCategories.length:'');
     close.textContent='Обновить карточку';
     close.disabled=false;
     close.onclick=()=>location.reload();
