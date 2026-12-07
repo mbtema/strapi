@@ -6,6 +6,12 @@
       "path": "core/auth.js",
       "version": "1.0.0",
       "enabled": true
+    },
+    {
+      "id": "bitrix",
+      "path": "core/bitrix.js",
+      "version": "1.0.0",
+      "enabled": true
     }
   ]
 }

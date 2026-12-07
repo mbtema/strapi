@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         strapi-extensions
-// @version      1.6.1
+// @version      1.7.0
 // @description  Загружает и обновляет рабочие Strapi extensions из GitHub manifests
 // @match        https://strapi.monamie.kz/admin
 // @match        https://strapi.monamie.kz/admin/*
@@ -9,6 +9,7 @@
 // @run-at       document-start
 // @connect      raw.githubusercontent.com
 // @connect      api.github.com
+// @connect      www.monamie.kz
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -55,6 +56,56 @@
           reject(new Error(`Timeout: ${url}`));
         }
       });
+    });
+  }
+
+  function readBitrixProductCard(id) {
+    return new Promise((resolve, reject) => {
+      if (!/^https:\/\/strapi\.monamie\.kz\/admin\/content-manager\/collection-types\/api(?:::|%3A%3A)product\.product\/[a-z0-9]+\/?(?:[?#]|$)/i.test(location.href)) {
+        reject(new Error('Откройте карточку Product в Strapi'));
+        return;
+      }
+      if (typeof id !== 'string' || !/^[1-9]\d{0,14}$/.test(id)) {
+        reject(new Error('Некорректный ID товара Bitrix'));
+        return;
+      }
+      const url = 'https://www.monamie.kz/bitrix/admin/iblock_element_edit.php?IBLOCK_ID=1&type=catalog&lang=ru&ID=' +
+        id + '&find_section_section=-1&WF=Y';
+      let request;
+      let settled = false;
+      const timer = setTimeout(() => {
+        finish(new Error('Bitrix: превышено время ожидания'));
+        try { request?.abort(); } catch {}
+      }, 30000);
+      function finish(error, html) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve(html);
+      }
+      try {
+        request = GM_xmlhttpRequest({
+          method: 'GET',
+          url,
+          anonymous: false,
+          redirect: 'error',
+          nocache: true,
+          timeout: 30000,
+          onload(response) {
+            if (response.status !== 200) return finish(new Error('Bitrix HTTP ' + response.status));
+            if (response.finalUrl !== url) return finish(new Error('Bitrix: адрес ответа отличается от адреса карточки'));
+            const html = response.responseText;
+            if (typeof html !== 'string' || !html.trim()) return finish(new Error('Bitrix: пустой ответ'));
+            finish(null, html);
+          },
+          onerror() { finish(new Error('Bitrix: ошибка запроса или перенаправление. Проверьте авторизацию и разрешение Tampermonkey')); },
+          ontimeout() { finish(new Error('Bitrix: превышено время ожидания')); },
+          onabort() { finish(new Error('Bitrix: запрос отменён')); }
+        });
+      } catch (error) {
+        finish(new Error('Bitrix: не удалось запустить запрос — ' + error.message));
+      }
     });
   }
 
@@ -493,6 +544,8 @@
     });
     return forceUpdatePromise;
   }
+
+  unsafeWindow.__tmBitrixReadProductCard = readBitrixProductCard;
 
   const cache = readCache();
 
