@@ -44,9 +44,9 @@
     'id', 'documentId', 'locale', 'status', 'createdAt', 'updatedAt',
     'publishedAt', 'createdBy', 'updatedBy', 'localizations', '__pivot'
   ]);
-  const EXCLUDED = new Set(['price', 'label_sales', 'isInStock', 'key']);
+  const EXCLUDED = new Set(['price', 'label_sales', 'isInStock', 'key', 'bitrix_id']);
   const VALUES = {
-    name: 'string', barcode: 'string', bitrix_id: 'integer', preview_picture: 'media',
+    name: 'string', barcode: 'string', preview_picture: 'media',
     preview_text: 'string', detail_picture: 'media', detail_text: 'text', xml_id: 'string',
     product_number: 'string', code_1c: 'string', discount: 'decimal', label_new: 'boolean',
     label_hit: 'boolean', home_new_priority: 'integer', home_hit_priority: 'integer',
@@ -66,7 +66,7 @@
     for (const name of [...SYNC_FIELDS, ...EXCLUDED]) ensure(own(attrs, name), 'Нет поля Attribute.' + name);
     const unknown = Object.keys(attrs).filter(name => !SYSTEM.has(name) && !SYNC_FIELDS.has(name) && !EXCLUDED.has(name));
     ensure(!unknown.length, 'Новые поля Attribute требуют согласования: ' + unknown.join(', '));
-    for (const [name, type] of Object.entries({ ...VALUES, price: 'decimal', label_sales: 'boolean', isInStock: 'boolean', key: 'string' })) {
+    for (const [name, type] of Object.entries({ ...VALUES, price: 'decimal', label_sales: 'boolean', isInStock: 'boolean', key: 'string', bitrix_id: 'integer' })) {
       ensure(attrs[name].type === type, 'Изменился тип Attribute.' + name);
       if (type === 'media') ensure(attrs[name].multiple === false, 'Изменилась кардинальность Attribute.' + name);
     }
