@@ -47,10 +47,7 @@
                 'api::product.product',
                 'api::attribute.attribute',
                 'api::category.category',
-                'api::brand.brand',
-                'api::promotion.promotion',
-                'api::page.page',
-                'api::article.article'
+                'api::brand.brand'
             ]
         },
         {
@@ -59,6 +56,9 @@
             title: 'Справочник',
             collapsed: false,
             uids: [
+                'api::promotion.promotion',
+                'api::page.page',
+                'api::article.article',
                 'api::city.city',
                 'api::shop.shop',
                 'api::delivery-method.delivery-method',
