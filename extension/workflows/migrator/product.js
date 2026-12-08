@@ -1,7 +1,7 @@
 (async () => {
   'use strict';
   function productCompare() {
-  const fields=['name1','name2','detail_picture','preview_picture','pictures','active','detail_text'];
+  const fields=['name1','name2','detail_picture','preview_picture','pictures','active','detail_text','newFrom1C'];
   const textFields=new Set(['name1','name2','detail_text']);
   const mediaFields=new Set(['detail_picture','preview_picture','pictures']);
   const mediaId=v=>Number.isSafeInteger(v?.id)&&v.id>0;
@@ -11,7 +11,7 @@
       if(!Object.hasOwn(product,field)) throw Error('В ответе Strapi отсутствует '+field);
       const value=product[field];
       if(textFields.has(field)&&value!==null&&typeof value!=='string') throw Error('Неизвестный формат '+field);
-      if(field==='active'&&value!==null&&typeof value!=='boolean') throw Error('Неизвестный формат active');
+      if((field==='active'||field==='newFrom1C')&&value!==null&&typeof value!=='boolean') throw Error('Неизвестный формат '+field);
       if(mediaFields.has(field)&&value!==null&&(field==='pictures'?(!Array.isArray(value)||!value.every(mediaId)):!mediaId(value))) throw Error('Неизвестный формат '+field);
     }
     return product;
@@ -23,6 +23,7 @@
   function compare(product,source) {
     return fields.map(field=>{
       const current=product[field], existing=filled(product,field), item=source[field];
+      if(field==='newFrom1C') return {field,action:current===false?'keep':'sync',current,source:false};
       if(field!=='active'&&existing) return {field,action:'keep',current,source:undefined};
       if(!item||item.error) return {field,action:'unavailable',current,reason:item?.error||'Поле источника не подтверждено'};
       const value=item.value;
@@ -121,9 +122,9 @@
     preview_picture:()=>single('PREVIEW_PICTURE'),
     pictures:gallery,
     active:()=>{const el=doc.querySelector('input[type="checkbox"][name="ACTIVE"]');if(!el)throw Error('ACTIVE не найден');return el.checked;},
-    detail_text:()=>{const el=doc.querySelector('textarea[name="DETAIL_TEXT"]');if(!el)throw Error('DETAIL_TEXT не найден');return String(el.value??'');}
+    detail_text:()=>{const el=doc.querySelector('textarea[name="DETAIL_TEXT"]');if(!el)throw Error('DETAIL_TEXT не найден');return String(el.value??'').replace(/^\s*(?:<br\s*\/?>\s*)+/i,'');}
   };
-  for(const field of model.fields) if(field==='active'||!model.filled(product,field)) source[field]=capture(readers[field]);
+  for(const field of model.fields) if(field!=='newFrom1C'&&(field==='active'||!model.filled(product,field))) source[field]=capture(readers[field]);
   return source;
 }
   function categoryTools(request,id,report) {
@@ -316,7 +317,7 @@
     const saved=await read();
     verify(saved,expected);
     report.saved=true;
-    progress('Save → Verify',1,1,'Все восемь полей проверены');
+    progress('Save → Verify',1,1,'Все '+fields.length+' полей проверены');
     guard();
     const fresh=await read();
     if(snapshot(fresh)!==snapshot(saved))throw Error('Карточка изменилась перед Publish');
@@ -469,11 +470,11 @@
       const detail=document.createElement('div');
       detail.className='tm-ds-meta';
       detail.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;padding:var(--tm-ds-space2)';
-      detail.textContent='Strapi: '+display(row.current,row.field)+'\nBitrix: '+display(row.source,row.field)+(row.reason?'\n'+row.reason:'')+(row.field==='categories'&&row.missing?'\nДобавить: '+row.missing.length+' · Существующие связи сохраняются.':row.action==='keep'&&row.field!=='active'?'\nЗаполненное поле не сравнивается и не изменяется.':'');
+      detail.textContent='Strapi: '+display(row.current,row.field)+'\n'+(row.field==='newFrom1C'?'Целевое значение: ':'Bitrix: ')+display(row.source,row.field)+(row.reason?'\n'+row.reason:'')+(row.field==='categories'&&row.missing?'\nДобавить: '+row.missing.length+' · Существующие связи сохраняются.':row.action==='keep'&&!['active','newFrom1C'].includes(row.field)?'\nЗаполненное поле не сравнивается и не изменяется.':'');
       item.append(summary,detail);
       table.append(item);
     }
-    console.table(rows.map(r=>({field:r.field,action:r.action,strapi:display(r.current,r.field),bitrix:display(r.source,r.field),reason:r.reason})));
+    console.table(rows.map(r=>({field:r.field,action:r.action,strapi:display(r.current,r.field),bitrix:r.field==='newFrom1C'?'—':display(r.source,r.field),target:r.field==='newFrom1C'?'false':undefined,reason:r.reason})));
     console.info('[Product Migrator] Preview',report);
     if(!changes||unavailable){
       report.status=unavailable?'blocked':'unchanged';
