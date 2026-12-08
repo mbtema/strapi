@@ -6,12 +6,12 @@
 
 | Скрипт | Функция и архитектура |
 |---|---|
-| [`extension/extension.js`](./extension/extension.js) | Tampermonkey loader: подключает `features` и `ui-ux` через manifests, запускает кешированные модули, проверяет commit snapshot и Git blob SHA; `forceUpdate()` обновляет кеш и перезагружает CMS. |
-| [`features/alt-enter-publisher.js`](./extension/features/alt-enter-publisher.js) | Публикация текущей записи по `Alt+Enter` через штатную кнопку интерфейса Strapi. |
-| [`features/launcher-auth.js`](./extension/features/launcher-auth.js) | Общая авторизация панелей запуска. |
-| [`features/launcher-runtime.js`](./extension/features/launcher-runtime.js) | Общая загрузка registry и JS по commit snapshot, запуск и защита от повторного запуска. |
-| [`features/tools-launcher.js`](./extension/features/tools-launcher.js) | Панель `Alt+P`: registry `manifests/tools.json`, инструменты extractor/pusher/catalog/service. |
-| [`features/workflows-launcher.js`](./extension/features/workflows-launcher.js) | Панель `Alt+W`: registry `manifests/workflows.json`, колонки locale/sync с согласованным порядком сущностей. |
+| [`extension/extension.js`](./extension/extension.js) | Tampermonkey loader: подключает `core`, `features` и `ui-ux` через manifests, запускает кешированные модули, проверяет commit snapshot и Git blob SHA; `forceUpdate()` обновляет кеш и перезагружает CMS. |
+| [`core/auth.js`](./extension/core/auth.js) | Единый источник Admin JWT из cookie jwtToken для browser API. |
+| [`core/bitrix.js`](./extension/core/bitrix.js) | Чтение карточки товара и оригинальных изображений Bitrix через ограниченный GM-транспорт loader; существующая сессия менеджера. |
+| [`features/publisher.js`](./extension/features/publisher.js) | Публикация текущей записи по Alt+Enter через штатную кнопку Strapi. |
+| [`features/authenticator.js`](./extension/features/authenticator.js) | Авторизация интерфейса Launcher. |
+| [`features/launcher.js`](./extension/features/launcher.js) | Единый Launcher Alt+L, вкладки Tools/Workflows, registry и JS из одного commit snapshot, защита от повторного запуска. |
 | [`ui-ux/designSystem.js`](./extension/ui-ux/designSystem.js) | Общая визуальная основа: официальные токены и SVG-иконки Strapi, синхронизация Light/Dark, компоненты поиска и навигации, цветовые образцы и модальные окна прогресса. |
 | [`ui-ux/collection/attribute.js`](./extension/ui-ux/collection/attribute.js) | Вкладки Content/AR/Marketing/System карточки Attribute, show/hide нативных полей. |
 | [`ui-ux/collection/product.js`](./extension/ui-ux/collection/product.js) | Вкладки контента, фильтров и системных полей Product; смысловые группы без перемещения нативных React-полей. |
@@ -26,15 +26,14 @@ UI/UX разделён на `collection` (конкретные карточки)
 
 ## Strapi Admin — Tools
 
-Инструменты запускаются через Tools Launcher; реестр — `extension/manifests/tools.json` (`file`, `group`).
+Инструменты запускаются через Launcher (Alt+L → Tools); реестр — `extension/manifests/tools.json` (`file`, `group`).
 
 | Скрипт | Функция и архитектура |
 |---|---|
 | [`extractor/brandActiveProducts.js`](./extension/tools/extractor/brandActiveProducts.js) | Читает все Product-связи открытого Brand, отбирает активные товары и выгружает `documentId` в CSV. |
 | [`extractor/categoryTreeProducts.js`](./extension/tools/extractor/categoryTreeProducts.js) | Рекурсивно обходит дочерние Category, собирает уникальные связанные Products и экспортирует CSV. |
 | [`pusher/brandProductsDeactivate.js`](./extension/tools/pusher/brandProductsDeactivate.js) | Выключает `active` у связанных с Brand товаров: проверка, последовательные небольшие батчи Save/Publish, верификация и CSV результата. |
-| [`catalog/groupForward.js`](./extension/tools/catalog/groupForward.js) | Переносит недостающие Products из source Category в target по настроенным парам; только `connect`, без удаления существующих связей, с dry-run и проверкой. |
-| [`catalog/groupMirror.js`](./extension/tools/catalog/groupMirror.js) | Выравнивает Products внутри именованных групп Category: объединяет множества и добавляет недостающие связи; последовательные группы, проверка и адаптивная параллельность. |
+| [`pusher/relationCleanup.js`](./extension/tools/pusher/relationCleanup.js) | Очищает скрытые старые Published-связи и дубли ручных Home page product sliders через `set`: preview, выбор, сохранение порядка, проверка; Publish вручную. |
 | [`service/dom.js`](./extension/tools/service/dom.js) | Снимок DOM текущей страницы в буфер обмена, с fallback на стандартное копирование. |
 | [`service/layout.js`](./extension/tools/service/layout.js) | Сопоставляет порядок полей Product/Attribute в UI с `layouts.edit`; dry-run, подтверждённая запись configuration и GET-проверка. |
 | [`service/network.js`](./extension/tools/service/network.js) | Перехватывает same-origin `fetch`/XHR между Start и Stop; собирает диагностический JSON запросов и ответов. |
@@ -42,23 +41,26 @@ UI/UX разделён на `collection` (конкретные карточки)
 | [`service/styles.js`](./extension/tools/service/styles.js) | Извлекает вычисленные стили, CSS-правила и токены Strapi; группирует снимки по native/modified/custom и экспортирует JSON. |
 
 
-## Strapi Admin — Workflows RU → KK
+## Strapi Admin — Workflows
 
-Workflows Launcher (Alt+W), registry `extension/manifests/workflows.json`. Locale создаёт и публикует недостающие KK без копирования relations; существующие Published/Modified KK не обрабатываются Locale. Sync: Config → подтверждение → последовательная запись KK → проверка каждой записи и CSV, без повторного полного аудита. Не создаёт отсутствующие локали. Общий GET limiter 4 → 2 → 4; при повторе одинакового ID на разных страницах Relations API — повторное чтение с pageSize=97.
+Launcher (Alt+L → Workflows), registry `extension/manifests/workflows.json`. Locale создаёт и публикует недостающие KK без копирования relations; существующие Published/Modified KK не обрабатываются Locale. Sync: Config → подтверждение → последовательная запись KK → проверка каждой записи и CSV, без повторного полного аудита. Не создаёт отсутствующие локали. Общий GET limiter 4 → 2 → 4; при повторе одинакового ID на разных страницах Relations API — повторное чтение с pageSize=97.
 
 | Скрипт | Функция и архитектура |
 |---|---|
 | [`locale/product.js`](./extension/workflows/locale/product.js) | Нормализует KK-локали Product: создание, публикация Draft, проверка целостности и зависимостей, журнал, итоговый аудит и CSV. |
 | [`locale/attribute.js`](./extension/workflows/locale/attribute.js) | Нормализует KK-локали Attribute: создание/публикация, проверка записи и Published dependencies, checkpoint, аудит и отчёты. |
 | [`sync/products.js`](./extension/workflows/sync/products.js) | Зеркалирует согласованные поля, media и relations RU → KK, защищает переводы; Config с ограничителем GET, проверка каждой изменённой записи и CSV, без полного финального аудита. |
-| [`sync/attributes.js`](./extension/workflows/sync/attributes.js) | Зеркалирует 32 из 36 бизнес-полей, включая media и связи; исключает price, label_sales, isInStock, key. Строгий контракт, журнал и проверка целостности. |
+| [`sync/attributes.js`](./extension/workflows/sync/attributes.js) | Зеркалирует 31 из 36 бизнес-полей, включая media и связи; исключает price, label_sales, isInStock, key, bitrix_id. Строгий контракт, журнал и проверка целостности. |
 | [`sync/categories.js`](./extension/workflows/sync/categories.js) | Синхронизирует согласованные поля и связи Category; сохраняет переводы filters_app и productsLabelFilter по ключам, защищает локализованный контент и баннеры. Legacy products, контрольный Publish и проверка целостности. |
+| [`catalog/groupForward.js`](./extension/workflows/catalog/groupForward.js) | Переносит недостающие Products из source Category в target по парам, только connect, dry-run и проверка. |
+| [`catalog/groupMirror.js`](./extension/workflows/catalog/groupMirror.js) | Выравнивает Products внутри групп Category, добавляет недостающие связи с проверкой. |
+| [`migrator/product.js`](./extension/workflows/migrator/product.js) | Одиночная миграция открытого RU Product по ссылке Bitrix Admin: preview, недостающий текст/media, active и categories по полному пути, Save/Publish с проверкой. Без Matcher, CSV и Node.js. |
 
 Прежние раздельные Config/Syncer и root locale не входят в активный runtime. Промпты перевода — [`promts/translator/`](./promts/translator). Подробные контракты и диагностика — [`promts/project/context.md`](./promts/project/context.md).
 
-## Миграция Bitrix ↔ Strapi
+## Массовая миграция Bitrix ↔ Strapi
 
-Два независимых pipeline: `config` (Strapi) → `matcher` (Bitrix) → `importer` (Node.js).
+Отдельно от одиночного Product Migrator в Launcher: два независимых pipeline: `config` (Strapi) → `matcher` (Bitrix) → `importer` (Node.js).
 
 | Скрипт | Функция и архитектура |
 |---|---|
