@@ -42,7 +42,6 @@ const log = (...v) => console.log('[Importer]', ...v);
 const clean = x => String(x ?? '').replace(/\s+/g, ' ').trim();
 const filled = x => x != null && (typeof x === 'string' ? !!x.trim() :
   Array.isArray(x) ? x.length > 0 : typeof x === 'object' && 'data' in x ? filled(x.data) : true);
-const normalizeImportedHtml = value => String(value ?? '').replace(/^\s*(?:<br\s*\/?>\s*)+/i, '');
 const unwrap = x => x?.attributes && !Array.isArray(x.attributes) && !x.documentId
   ? { ...x.attributes, id: x.id } : x;
 const listOf = x => Array.isArray(x?.results) ? x.results : Array.isArray(x?.data) ? x.data : null;
@@ -304,7 +303,7 @@ async function migrateOne(row, markWrite, verbose) {
   const bitrix={
     name1:row.bitrixName1,
     name2:row.bitrixName2,
-    detail_text:normalizeImportedHtml(row.bitrixDetailText),
+    detail_text:row.bitrixDetailText,
     preview_picture:row.bitrixPreviewPictureUrl ? {url:row.bitrixPreviewPictureUrl} : null,
     detail_picture:row.bitrixDetailPictureUrl ? {url:row.bitrixDetailPictureUrl} : null,
     pictures:row.bitrixPictures,
@@ -353,14 +352,13 @@ async function migrateOne(row, markWrite, verbose) {
     if(!filled(projected[field]) && bitrix[field]?.url)projected[field]={id:1};
   }
   const plannedMissing=missingRequired(projected,[...oldCats,...missingCats]);
-  const expectedFlag=false;
-  add('newFrom1C',product.newFrom1C===expectedFlag?'KEEP':'SET_FALSE_IF_NEEDED',
-    'установить false после проверки контента независимо от его полноты');
+  add('newFrom1C',plannedMissing.length?'SET_TRUE_IF_NEEDED':'SET_FALSE_IF_NEEDED',
+    plannedMissing.length?`останутся пустыми: ${plannedMissing.join(', ')}`:'обновить флаг после проверки');
   add('publish','PUBLISH_AFTER_SAVE','после Save и проверки записи, только locale=ru');
   if(verbose)console.table(actions);
   const missingSource=actions.filter(x=>['SOURCE_EMPTY','SOURCE_UNAVAILABLE','SOURCE_INCOMPLETE'].includes(x.action));
   log(`План: ${actions.filter(x=>['FILL','UPLOAD_AND_LINK','SYNC','CONNECT'].includes(x.action)).length} изменений, ${missingSource.length} полей без источника`);
-  if(!APPLY) return {status:'dry_run',changes:actions.filter(x=>['FILL','UPLOAD_AND_LINK','SYNC','CONNECT'].includes(x.action)).length+(product.newFrom1C!==expectedFlag?1:0),missing:plannedMissing,newFrom1C:product.newFrom1C,published:false,message:'План составлен, записей нет'};
+  if(!APPLY) return {status:'dry_run',changes:actions.filter(x=>['FILL','UPLOAD_AND_LINK','SYNC','CONNECT'].includes(x.action)).length+(product.newFrom1C!==Boolean(plannedMissing.length)?1:0),missing:plannedMissing,newFrom1C:product.newFrom1C,published:false,message:'План составлен, записей нет'};
 
   const snapshot=p=>JSON.stringify(['name1','name2','detail_text','preview_picture','detail_picture','pictures','active','name','newFrom1C'].map(f=>p[f]));
   const fresh=await detail('api::product.product',row.documentId);
@@ -423,8 +421,8 @@ async function migrateOne(row, markWrite, verbose) {
   const stillMissing=missingRequired(after,afterCats);
   let finalSaved=after;
   let finalCats=afterCats;
-  const flagChanged=after.newFrom1C!==expectedFlag;
-  if(flagChanged){
+  const expectedFlag=stillMissing.length>0;
+  if(after.newFrom1C!==expectedFlag){
     const beforeFlag=await detail('api::product.product',row.documentId);
     const catsBeforeFlag=await relations(row.documentId,'categories');
     if(snapshot(beforeFlag)!==snapshot(after)||catIds(catsBeforeFlag)!==catIds(afterCats)){
@@ -493,7 +491,7 @@ async function migrateOne(row, markWrite, verbose) {
   }
   log(`PUBLISH_VERIFIED: опубликована ru-версия, publishedAt=${published.publishedAt}, newFrom1C=${published.newFrom1C}`);
   log('MIGRATION_COMPLETE: Save → проверка → newFrom1C → Publish → проверка опубликованной версии');
-  return {status:stillMissing.length?'partial':'done',changes:checks.length+Number(flagChanged),missing:stillMissing,
+  return {status:stillMissing.length?'partial':'done',changes:checks.length,missing:stillMissing,
     newFrom1C:published.newFrom1C,published:true,message:'Publish проверен'};
 
 }
