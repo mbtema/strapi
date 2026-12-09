@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         strapi-extensions
-// @version      1.8.0
+// @version      1.8.1
 // @description  Загружает и обновляет рабочие Strapi extensions из GitHub manifests
 // @match        https://strapi.monamie.kz/admin
 // @match        https://strapi.monamie.kz/admin/*
@@ -13,6 +13,7 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_registerMenuCommand
 // @grant        GM_info
 // @grant        unsafeWindow
 // ==/UserScript==
@@ -24,6 +25,7 @@
   const API_ROOT = 'https://api.github.com/repos/mbtema/strapi/';
   const SHA_RE = /^[0-9a-f]{40}$/;
   const CACHE_KEY = 'tm-strapi-extensions-cache-v1';
+  const GITHUB_TOKEN_KEY = 'tm-strapi-github-token';
   const LOADER_ATTR = 'data-tm-strapi-extensions-loader';
   const EXTENSION_ID_RE = /^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/i;
   const MANIFEST_PATH_RE = /^manifests\/[a-z0-9-]+\.json$/i;
@@ -34,14 +36,33 @@
   if (document.documentElement?.hasAttribute(LOADER_ATTR)) return;
   document.documentElement?.setAttribute(LOADER_ATTR, '');
 
+  function configureGithubToken() {
+    const value = prompt('GitHub Personal Access Token (пустое значение — удалить токен):', '');
+    if (value === null) return;
+    const token = value.trim();
+    if (token && !/^(?:github_pat_|ghp_)[a-zA-Z0-9_]+$/.test(token)) {
+      alert('Некорректный формат GitHub Personal Access Token');
+      return;
+    }
+    GM_setValue(GITHUB_TOKEN_KEY, token);
+    alert(token ? 'Токен сохранён. Выполните forceUpdate() в Console.' : 'Токен удалён.');
+  }
+
   function requestText(url) {
     return new Promise((resolve, reject) => {
+      const headers = { 'Cache-Control': 'no-cache' };
+      const isGithubApi = url.startsWith(API_ROOT);
+      if (isGithubApi) {
+        const token = GM_getValue(GITHUB_TOKEN_KEY, '');
+        if (token) headers.Authorization = 'Bearer ' + token;
+      }
       GM_xmlhttpRequest({
+        ...(isGithubApi ? { anonymous: true, redirect: 'error' } : {}),
         method: 'GET',
         url: `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`,
         timeout: 15000,
         nocache: true,
-        headers: { 'Cache-Control': 'no-cache' },
+        headers,
         onload(response) {
           if (response.status >= 200 && response.status < 300) {
             resolve(response.responseText);
@@ -580,6 +601,8 @@
     });
     return forceUpdatePromise;
   }
+
+  GM_registerMenuCommand('GitHub: настроить токен', configureGithubToken);
 
   unsafeWindow.__tmBitrixReadProductCard = readBitrixProductCard;
   unsafeWindow.__tmBitrixReadImage = readBitrixImage;
