@@ -18,6 +18,12 @@
       "path": "features/launcher.js",
       "version": "2.2.0",
       "enabled": true
+    },
+    {
+      "id": "barcodeExtractor",
+      "path": "features/barcodeExtractor.js",
+      "version": "1.0.0",
+      "enabled": true
     }
   ]
 }
