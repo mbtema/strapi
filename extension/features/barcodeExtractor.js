@@ -55,6 +55,13 @@
 
             await navigator.clipboard.writeText(barcode);
             console.info('[barcodeExtractor] Штрихкод скопирован');
+            try {
+                if (!window.__tmStrapiDesignSystem?.showToast('Штрихкод скопирован: ' + barcode)) {
+                    console.warn('[barcodeExtractor] Уведомление недоступно');
+                }
+            } catch (error) {
+                console.warn('[barcodeExtractor] Не удалось показать уведомление:', error.message);
+            }
             return barcode;
         } catch (error) {
             console.warn('[barcodeExtractor]', error.message);
