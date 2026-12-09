@@ -54,7 +54,7 @@ Launcher (Alt+L → Workflows), registry `extension/manifests/workflows.json`. L
 | [`sync/categories.js`](./extension/workflows/sync/categories.js) | Синхронизирует согласованные поля и связи Category; сохраняет переводы filters_app и productsLabelFilter по ключам, защищает локализованный контент и баннеры. Legacy products, контрольный Publish и проверка целостности. |
 | [`catalog/groupForward.js`](./extension/workflows/catalog/groupForward.js) | Переносит недостающие Products из source Category в target по парам, только connect, dry-run и проверка. |
 | [`catalog/groupMirror.js`](./extension/workflows/catalog/groupMirror.js) | Выравнивает Products внутри групп Category, добавляет недостающие связи с проверкой. |
-| [`migrator/product.js`](./extension/workflows/migrator/product.js) | Одиночная миграция открытого RU Product по ссылке Bitrix Admin: preview, недостающий текст/media, active и categories по полному пути, Save/Publish с проверкой. Без Matcher, CSV и Node.js. |
+| [`migrator/product.js`](./extension/workflows/migrator/product.js) | Одиночная миграция открытого RU Product по ссылке Bitrix Admin: preview, недостающий текст/media, очистка начальных `<br>` в импортируемом HTML, active и categories по полному пути, `newFrom1C=false` независимо от полноты, Save/Publish с проверкой. Без Matcher, CSV и Node.js. |
 
 Прежние раздельные Config/Syncer и root locale не входят в активный runtime. Промпты перевода — [`promts/translator/`](./promts/translator). Подробные контракты и диагностика — [`promts/project/context.md`](./promts/project/context.md).
 
