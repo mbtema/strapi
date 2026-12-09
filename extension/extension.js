@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         strapi-extensions
-// @version      1.8.1
+// @version      1.9.0
 // @description  Загружает и обновляет рабочие Strapi extensions из GitHub manifests
 // @match        https://strapi.monamie.kz/admin
 // @match        https://strapi.monamie.kz/admin/*
@@ -419,6 +419,12 @@
     );
   }
 
+  function hasRunnableCache(cache) {
+    return Array.isArray(cache?.extensions) &&
+      cache.extensions.length > 0 &&
+      cache.extensions.every(isRunnableItem);
+  }
+
   function matchesManifestItem(cached, expected) {
     return Boolean(
       isRunnableItem(cached) &&
@@ -495,8 +501,9 @@
     const signature = getSignature(manifest);
     const loader = force ? checkLoaderVersion(await snapshotText(snapshot, 'extension.js')) : null;
 
+    const cachedExtensions = Array.isArray(currentCache?.extensions) ? currentCache.extensions : [];
     const cachedById = new Map(
-      (currentCache?.extensions || [])
+      cachedExtensions
         .filter(isRunnableItem)
         .map(item => [item.id, item])
     );
@@ -511,7 +518,7 @@
         to: item.version
       }));
 
-    const removedItems = (currentCache?.extensions || [])
+    const removedItems = cachedExtensions
       .filter(isRunnableItem)
       .filter(item => !manifestIds.has(item.id))
       .map(item => ({
@@ -546,9 +553,7 @@
     }
     writeCache(nextCache);
 
-    const hadRunnableCache = Boolean(
-      currentCache?.extensions?.some(isRunnableItem)
-    );
+    const hadRunnableCache = hasRunnableCache(currentCache);
 
     if (!silent) {
       if (!hadRunnableCache) {
@@ -609,19 +614,18 @@
 
   const cache = readCache();
 
-  if (cache?.extensions?.length) {
+  const hasCache = hasRunnableCache(cache);
+
+  if (hasCache) {
     runExtensions(cache.extensions);
     announceRunning(cache);
   }
 
-  const startupRefresh = refreshCache(cache).catch(error => {
-    if (cache?.extensions?.some(isRunnableItem)) {
-      console.warn('[Extensions] GitHub unavailable or manifest invalid, using cache', error);
-      return;
-    }
-
-    console.error('[Extensions] Failed to load extensions', error);
-  });
+  const startupRefresh = hasCache
+    ? Promise.resolve()
+    : refreshCache(cache).catch(error => {
+        console.error('[Extensions] Failed to load extensions', error);
+      });
 
   unsafeWindow.forceUpdate = () => forceUpdateNow();
 })();
