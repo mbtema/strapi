@@ -198,6 +198,8 @@
       return {json,http:response.status};
     } finally {if(method==='GET')active--;}
   }
+  const localized = type => schemas[type]?.pluginOptions?.i18n?.localized === true || schemas[type]?.isLocalized === true;
+  const draftPublish = type => schemas[type]?.options?.draftAndPublish === true;
   async function detail(type,id,locale,status) {
     const {json} = await request(`${base}/${type}/${encodeURIComponent(id)}?locale=${locale}&status=${status}`);
     const d = json.data;
