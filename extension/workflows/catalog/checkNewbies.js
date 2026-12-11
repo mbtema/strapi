@@ -4,7 +4,7 @@
   const BASE = '/content-manager/collection-types/', LOCALE = 'ru';
   const SIZE = 100, CONCURRENCY = 4, PAUSE = 350;
   const KEY = 'tmCheckNewbiesPendingV1', LOCK = '__tmCheckNewbiesRunning', TAG = '[checkNewbies]';
-  const TEXT = ['name1', 'name2', 'detail_text'];
+  const TEXT = ['name1'];
   const MEDIA = ['detail_picture', 'preview_picture'];
   const REL = ['attributes', 'brand', 'categories'];
   const SCALAR = ['name', 'newFrom1C', ...TEXT, ...MEDIA];
@@ -112,14 +112,9 @@
     const id = typeof v === 'number' ? v : v?.id;
     return Number.isSafeInteger(id) && id > 0 ? true : undefined;
   }
-  function text(v, rich) {
+  function text(v) {
     ensure(v === null || typeof v === 'string', 'Некорректный текст');
-    if (v === null) return false;
-    if (!rich) return !!v.trim();
-    const t = document.createElement('template');
-    t.innerHTML = v;
-    t.content.querySelectorAll('script,style').forEach(n => n.remove());
-    return !!t.content.textContent.replace(/[\u200b-\u200d\uFEFF]/g, '').trim();
+    return v !== null && !!v.trim();
   }
   async function classify(row, fresh = false) {
     const id = row.documentId;
@@ -130,7 +125,7 @@
     ensure(SCALAR.every(k => own(row, k)) && typeof row.name === 'string' &&
       [true, false, null].includes(row.newFrom1C), 'Неполный Product: ' + id);
     const missing = [], links = {};
-    for (const k of TEXT) if (!text(row[k], k === 'detail_text')) missing.push(k);
+    for (const k of TEXT) if (!text(row[k])) missing.push(k);
     for (const k of MEDIA) {
       const v = media(row[k]);
       ensure(v !== undefined, 'Некорректный Media: ' + id + '/' + k);
