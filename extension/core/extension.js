@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         strapi-extensions
-// @version      2.0.0
+// @version      2.0.1
 // @description  Загружает и обновляет рабочие Strapi extensions из единого GitHub manifest
 // @match        https://strapi.monamie.kz/admin
 // @match        https://strapi.monamie.kz/admin/*
@@ -511,8 +511,10 @@
   function announceRunning(cache) {
     const commit = cache?.commit || 'unverified legacy cache';
     document.documentElement?.setAttribute('data-tm-extensions-commit', commit);
-    console.info('[Extensions] Running commit: ' + commit);
-    console.table((cache?.extensions || []).map(({ id, path, blobSha }) => ({ id, path, blobSha: blobSha || null })));
+    console.log(
+      '%cmade\nby\ntēma',
+      'font-family:Arial,sans-serif;font-size:32px;font-weight:700;letter-spacing:-1.5px;line-height:1;padding:0'
+    );
   }
 
   let forceUpdatePromise = null;
