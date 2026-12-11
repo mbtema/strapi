@@ -4,49 +4,49 @@
     {
       "id": "common/sidebar",
       "path": "ui-ux/common/sidebar.js",
-      "version": "3.0.0",
+      "version": "3.1.0",
       "enabled": true
     },
     {
       "id": "common/recordList",
       "path": "ui-ux/common/recordList.js",
-      "version": "3.0.0",
+      "version": "3.1.0",
       "enabled": true
     },
     {
       "id": "common/recordListToolbar",
       "path": "ui-ux/common/recordListToolbar.js",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "enabled": true
     },
     {
       "id": "common/entryLayout",
       "path": "ui-ux/common/entryLayout.js",
-      "version": "1.4.10",
+      "version": "1.5.0",
       "enabled": true
     },
     {
       "id": "relation/attribute",
       "path": "ui-ux/relation/attribute.js",
-      "version": "3.0.0",
+      "version": "3.1.0",
       "enabled": true
     },
     {
       "id": "relation/shade",
       "path": "ui-ux/relation/shade.js",
-      "version": "3.0.0",
+      "version": "3.1.0",
       "enabled": true
     },
     {
       "id": "collection/product",
       "path": "ui-ux/collection/product.js",
-      "version": "1.8.0",
+      "version": "1.9.0",
       "enabled": true
     },
     {
       "id": "collection/attribute",
       "path": "ui-ux/collection/attribute.js",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "enabled": true
     }
   ]

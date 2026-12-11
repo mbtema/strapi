@@ -1,6 +1,13 @@
 (function () {
     'use strict';
 
+    const dom = window.__tm?.dom;
+    if (!dom) {
+        console.warn('[relation/attribute] DOM-сервис недоступен. Выполните forceUpdate()');
+        return;
+    }
+    if (dom.has('relation/attribute')) return;
+
     const RUN_KEY = '__tmProductAttributesNavigator';
     if (window[RUN_KEY]) return;
     window[RUN_KEY] = true;
@@ -30,7 +37,6 @@
     const nativeRequests = new Map();
 
     let state = null;
-    let frameScheduled = false;
     let reloadTimer = null;
 
     function ensureStyle() {
@@ -1033,16 +1039,6 @@
         loadAll(state, true);
     }
 
-    function scheduleApply() {
-        if (frameScheduled) return;
-        frameScheduled = true;
-
-        requestAnimationFrame(() => {
-            frameScheduled = false;
-            apply();
-        });
-    }
-
     function relevantMutation(mutation) {
         if (!(mutation.target instanceof Element)) return false;
 
@@ -1081,27 +1077,10 @@
         return mutation.target === state.root || state.root.contains(mutation.target);
     }
 
-    function start() {
-        if (!document.documentElement) {
-            requestAnimationFrame(start);
-            return;
-        }
-
-        ensureStyle();
-
-        const observer = new MutationObserver(mutations => {
-            if (mutations.some(relevantMutation)) scheduleApply();
-        });
-
-        observer.observe(document.documentElement, {
-            childList: true,
-            subtree: true
-        });
-
-        window.addEventListener('popstate', scheduleApply);
-        scheduleApply();
-    }
-
     observeNativeRequests();
-    start();
+    ensureStyle();
+    dom.subscribe('relation/attribute', apply, {
+        filter: mutations => mutations.some(relevantMutation),
+        events: ['popstate']
+    });
 })();

@@ -1,6 +1,13 @@
 (function () {
     'use strict';
 
+    const dom = window.__tm?.dom;
+    if (!dom) {
+        console.warn('[common/sidebar] DOM-сервис недоступен. Выполните forceUpdate()');
+        return;
+    }
+    if (dom.has('common/sidebar')) return;
+
     const designSystem = window.__tm.design;
     if (typeof designSystem?.createIcon !== 'function' || typeof designSystem?.createSearch !== 'function') {
         console.warn('[sidebar] Design System icon component not available');
@@ -301,7 +308,6 @@
     let layout = null;
     let main = null;
     let originalLayout = null;
-    let scheduled = false;
     let lastPath = '';
     let searchQuery = '';
 
@@ -1356,16 +1362,6 @@
         console.log(`[sidebar] ${hidden ? 'Hidden' : 'Visible'}`);
     }
 
-    function scheduleApply() {
-        if (scheduled) return;
-        scheduled = true;
-
-        requestAnimationFrame(() => {
-            scheduled = false;
-            apply();
-        });
-    }
-
     function nodeIsRelevant(node) {
         if (!(node instanceof Element)) return false;
 
@@ -1414,25 +1410,6 @@
         }
     }, true);
 
-    const observer = new MutationObserver(mutations => {
-        if (shouldApply(mutations)) scheduleApply();
-    });
-
-    function start() {
-        if (!document.documentElement) {
-            requestAnimationFrame(start);
-            return;
-        }
-
-        ensureStyle();
-        observer.observe(document.documentElement, {
-            childList: true,
-            subtree: true
-        });
-
-        window.addEventListener('popstate', scheduleApply);
-        scheduleApply();
-    }
-
-    start();
+    ensureStyle();
+    dom.subscribe('common/sidebar', apply, {filter: shouldApply, events: ['popstate']});
 })();

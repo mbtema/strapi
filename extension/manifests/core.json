@@ -18,6 +18,12 @@
       "path": "core/design.js",
       "version": "2.0.0",
       "enabled": true
+    },
+    {
+      "id": "dom",
+      "path": "core/dom.js",
+      "version": "1.0.0",
+      "enabled": true
     }
   ]
 }

@@ -1,6 +1,13 @@
 (function () {
     'use strict';
 
+    const dom = window.__tm?.dom;
+    if (!dom) {
+        console.warn('[collection/product] DOM-сервис недоступен. Выполните forceUpdate()');
+        return;
+    }
+    if (dom.has('collection/product')) return;
+
     const PRODUCT_PATH = '/admin/content-manager/collection-types/api::product.product/';
     const ROOT_SELECTOR = '[data-tm-product-sections="true"]';
     const STYLE_ID = 'tm-product-sections-style';
@@ -113,7 +120,6 @@
     ]);
 
     let activeTab = 'content';
-    let frameScheduled = false;
     let currentPanel = null;
 
     function isProductEntry() {
@@ -570,32 +576,5 @@
         applyVisibility();
     }
 
-    function scheduleApply() {
-        if (frameScheduled) return;
-        frameScheduled = true;
-
-        requestAnimationFrame(() => {
-            frameScheduled = false;
-            apply();
-        });
-    }
-
-    const observer = new MutationObserver(scheduleApply);
-
-    function start() {
-        if (!document.documentElement) {
-            requestAnimationFrame(start);
-            return;
-        }
-
-        observer.observe(document.documentElement, {
-            childList: true,
-            subtree: true
-        });
-
-        window.addEventListener('popstate', scheduleApply);
-        scheduleApply();
-    }
-
-    start();
+    dom.subscribe('collection/product', apply, {events: ['popstate']});
 })();

@@ -1,6 +1,12 @@
 (function () {
     'use strict';
 
+    const dom = window.__tm?.dom;
+    if (!dom) {
+        console.warn('[common/recordList] DOM-сервис недоступен. Выполните forceUpdate()');
+        return;
+    }
+
     const GLOBAL_KEY = '__tmRecordList';
     const LEGACY_SCROLLBAR_KEY = '__tmRecordListScrollbars';
     const STYLE_ID = 'tm-record-list-style';
@@ -28,8 +34,7 @@
     const LIST_PATH_RE = /^\/admin\/content-manager\/collection-types\/([^/]+)\/?$/;
     const OVERFLOW_RE = /^(auto|scroll|overlay)$/;
 
-    let scheduled = false;
-    let frameId = 0;
+    let subscription;
     let destroyed = false;
     let mappingKey = '';
     let idToDocumentId = new Map();
@@ -562,14 +567,7 @@
     }
 
     function scheduleApply() {
-        if (destroyed || scheduled) return;
-        scheduled = true;
-
-        frameId = requestAnimationFrame(() => {
-            scheduled = false;
-            frameId = 0;
-            apply();
-        });
+        if (!destroyed) subscription?.schedule();
     }
 
     function nodeIsRelevant(node) {
@@ -609,52 +607,9 @@
         return false;
     }
 
-    const observer = new MutationObserver(mutations => {
-        if (mutations.some(mutationIsRelevant)) {
-            scheduleApply();
-        }
-    });
-
-    function onResize() {
-        scheduleApply();
-    }
-
-    function onPageShow() {
-        scheduleApply();
-    }
-
-    function start() {
-        if (!document.documentElement) {
-            frameId = requestAnimationFrame(start);
-            return;
-        }
-
-        ensureStyle();
-
-        observer.observe(document.documentElement, {
-            childList: true,
-            subtree: true,
-            characterData: true,
-            attributes: true,
-            attributeFilter: ['class', 'style']
-        });
-
-        window.addEventListener('popstate', scheduleApply);
-        window.addEventListener('resize', onResize, { passive: true });
-        window.addEventListener('pageshow', onPageShow);
-
-        scheduleApply();
-    }
-
     function destroy() {
         destroyed = true;
-        observer.disconnect();
-
-        window.removeEventListener('popstate', scheduleApply);
-        window.removeEventListener('resize', onResize);
-        window.removeEventListener('pageshow', onPageShow);
-
-        if (frameId) cancelAnimationFrame(frameId);
+        subscription?.dispose();
 
         clearVisualMarkers();
         clearListDecorations();
@@ -673,5 +628,11 @@
 
     window[GLOBAL_KEY] = { destroy, apply: scheduleApply };
 
-    start();
+    ensureStyle();
+    subscription = dom.subscribe('common/recordList', apply, {
+        attributes: ['class', 'style'],
+        characterData: true,
+        filter: mutations => mutations.some(mutationIsRelevant),
+        events: ['popstate', 'resize', 'pageshow']
+    });
 })();

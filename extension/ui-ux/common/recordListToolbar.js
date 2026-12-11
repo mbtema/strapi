@@ -1,6 +1,12 @@
 (function () {
     'use strict';
 
+    const dom = window.__tm?.dom;
+    if (!dom) {
+        console.warn('[common/recordListToolbar] DOM-сервис недоступен. Выполните forceUpdate()');
+        return;
+    }
+
     const KEY = '__tmRecordListToolbar';
     const STYLE_ID = 'tm-record-list-toolbar-style';
     const ROOT_ATTR = 'data-tm-record-list-toolbar';
@@ -29,7 +35,7 @@
 
     const applied = new Map();
     let desired = new Map();
-    let frame = 0;
+    let subscription;
     let destroyed = false;
 
     function mark(node, attr, value = '') {
@@ -206,11 +212,7 @@
     }
 
     function schedule() {
-        if (destroyed || frame) return;
-        frame = requestAnimationFrame(() => {
-            frame = 0;
-            apply();
-        });
+        if (!destroyed) subscription?.schedule();
     }
 
     const style = document.createElement('style');
@@ -308,30 +310,19 @@
     `;
     (document.head || document.documentElement).appendChild(style);
 
-    const observer = new MutationObserver(records => {
-        if (records.some(record => {
+    subscription = dom.subscribe('common/recordListToolbar', apply, {
+        characterData: true,
+        attributes: ['aria-expanded', 'aria-controls', 'aria-label', 'data-state'],
+        filter: records => records.some(record => {
             const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
             return target && !target.closest('table,[role="grid"]');
-        })) schedule();
+        }),
+        events: ['popstate', 'pageshow', 'resize']
     });
-    observer.observe(document.documentElement, {
-        childList: true,
-        subtree: true,
-        characterData: true,
-        attributes: true,
-        attributeFilter: ['aria-expanded', 'aria-controls', 'aria-label', 'data-state']
-    });
-    window.addEventListener('popstate', schedule);
-    window.addEventListener('pageshow', schedule);
-    window.addEventListener('resize', schedule, { passive: true });
 
     function destroy() {
         destroyed = true;
-        observer.disconnect();
-        window.removeEventListener('popstate', schedule);
-        window.removeEventListener('pageshow', schedule);
-        window.removeEventListener('resize', schedule);
-        if (frame) cancelAnimationFrame(frame);
+        subscription.dispose();
         desired = new Map();
         reconcile();
         style.remove();
@@ -339,5 +330,4 @@
     }
 
     window[KEY] = { destroy, apply: schedule };
-    schedule();
 })();

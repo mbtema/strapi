@@ -1,6 +1,12 @@
 (function () {
     'use strict';
 
+    const dom = window.__tm?.dom;
+    if (!dom) {
+        console.warn('[collection/attribute] DOM-сервис недоступен. Выполните forceUpdate()');
+        return;
+    }
+
     const PATH = '/admin/content-manager/collection-types/api::attribute.attribute/';
     const ROOT = '[data-tm-attribute-sections="true"]';
     const HIDDEN = 'data-tm-attribute-section-hidden';
@@ -24,7 +30,6 @@
     let activeTab = 'content';
     let currentPanel = null;
     let currentPath = '';
-    let frame = 0;
     let warnedPanel = null;
 
     window.__tmAttributeSectionsCleanup?.();
@@ -214,23 +219,13 @@
         if (!panel.querySelector(ROOT)) createTabs(panel);
     }
 
-    function schedule() {
-        if (frame) return;
-        frame = requestAnimationFrame(() => {
-            frame = 0;
-            apply();
-        });
-    }
-
-    const observer = new MutationObserver(schedule);
-    observer.observe(document.documentElement, { childList:true, subtree:true, attributes:true, attributeFilter:['data-state'] });
-    window.addEventListener('popstate', schedule);
+    const subscription = dom.subscribe('collection/attribute', apply, {
+        attributes: ['data-state'],
+        events: ['popstate']
+    });
     window.__tmAttributeSectionsCleanup = () => {
-        observer.disconnect();
-        window.removeEventListener('popstate', schedule);
-        if (frame) cancelAnimationFrame(frame);
+        subscription.dispose();
         clearPanel();
         document.getElementById(STYLE_ID)?.remove();
     };
-    schedule();
 })();

@@ -1,6 +1,12 @@
 (function () {
     'use strict';
 
+    const dom = window.__tm?.dom;
+    if (!dom) {
+        console.warn('[relation/shade] DOM-сервис недоступен. Выполните forceUpdate()');
+        return;
+    }
+
     const TARGET = 'api::shade.shade';
     const CLEANUP = '__tmRelationShadeCleanup';
     const MARK = 'data-tm-relation-shade';
@@ -14,7 +20,7 @@
     const cache = new Map();
     const tracked = new Set();
     const controller = new AbortController();
-    let frame = 0;
+    let subscription;
     let stopped = false;
 
     function currentFiber(node) {
@@ -136,32 +142,22 @@
     }
 
     function schedule() {
-        if (stopped || frame) return;
-        frame = requestAnimationFrame(() => {
-            frame = 0;
-            apply();
-        });
+        if (!stopped) subscription?.schedule();
     }
 
-    const observer = new MutationObserver(schedule);
-    observer.observe(document.body, {
-        childList: true,
-        subtree: true,
+    subscription = dom.subscribe('relation/shade', apply, {
+        scope: 'body',
         characterData: true,
-        attributes: true,
-        attributeFilter: ['data-state', 'hidden', 'inert', 'data-tm-attribute-section-hidden', 'data-tm-product-section-hidden']
+        attributes: ['data-state', 'hidden', 'inert', 'data-tm-attribute-section-hidden', 'data-tm-product-section-hidden'],
+        events: ['popstate']
     });
-    window.addEventListener('popstate', schedule);
 
     window[CLEANUP] = () => {
         stopped = true;
-        observer.disconnect();
-        window.removeEventListener('popstate', schedule);
-        cancelAnimationFrame(frame);
+        subscription.dispose();
         controller.abort();
         cache.clear();
         for (const button of tracked) clear(button);
     };
 
-    schedule();
 })();

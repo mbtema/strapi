@@ -1,6 +1,13 @@
 (function () {
     'use strict';
 
+    const dom = window.__tm?.dom;
+    if (!dom) {
+        console.warn('[common/entryLayout] DOM-сервис недоступен. Выполните forceUpdate()');
+        return;
+    }
+    if (dom.has('common/entryLayout')) return;
+
     const ENTRY_SELECTOR = 'aside[aria-labelledby="additional-information"]';
     const TABLIST_SELECTOR = '[role="tablist"]';
     const DOCUMENT_TABLIST_SELECTOR = '[role="tablist"][aria-label="Document status"]';
@@ -10,7 +17,6 @@
     const MODIFIED_ATTR = 'data-tm-modified';
 
     let currentState = null;
-    let frameScheduled = false;
 
     function getEntry() {
         return document.querySelector(ENTRY_SELECTOR);
@@ -534,31 +540,5 @@
         moveButtons(state, aside, toolbarState.actions);
     }
 
-    function scheduleApply() {
-        if (frameScheduled) return;
-        frameScheduled = true;
-
-        requestAnimationFrame(() => {
-            frameScheduled = false;
-            apply();
-        });
-    }
-
-    const observer = new MutationObserver(scheduleApply);
-
-    function start() {
-        if (!document.documentElement) {
-            requestAnimationFrame(start);
-            return;
-        }
-
-        observer.observe(document.documentElement, {
-            childList: true,
-            subtree: true
-        });
-
-        scheduleApply();
-    }
-
-    start();
+    dom.subscribe('common/entryLayout', apply);
 })();
