@@ -2,12 +2,6 @@
   "schemaVersion": 1,
   "extensions": [
     {
-      "id": "designSystem",
-      "path": "ui-ux/designSystem.js",
-      "version": "1.10.0",
-      "enabled": true
-    },
-    {
       "id": "common/sidebar",
       "path": "ui-ux/common/sidebar.js",
       "version": "2.12.0",
