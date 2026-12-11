@@ -233,10 +233,6 @@
         }
     }
 
-    function getToken() {
-        return window.__tmStrapiAuth?.getToken() || '';
-    }
-
     function findRoot(input) {
         let node = input;
         while (node?.parentElement) {
@@ -688,14 +684,11 @@
             page: String(page)
         });
 
-        const headers = { Accept: 'application/json' };
-        const token = getToken();
-        if (token) headers.Authorization = `Bearer ${token}`;
 
-        const response = await fetch(
+        const response = await window.__tmStrapiApi.fetch(
             `/content-manager/relations/${PRODUCT_UID}/` +
             `${encodeURIComponent(context.productDocumentId)}/attributes?${params}`,
-            { method: 'GET', headers, credentials: 'include', signal }
+            { method: 'GET', credentials: 'include', signal }
         );
 
         if (!response.ok) {
@@ -722,13 +715,10 @@
         params.append('populate[volume][fields][0]', 'name');
         params.append('populate[shade][fields][0]', 'name');
 
-        const headers = { Accept: 'application/json' };
-        const token = getToken();
-        if (token) headers.Authorization = 'Bearer ' + token;
 
-        const response = await fetch(
+        const response = await window.__tmStrapiApi.fetch(
             '/content-manager/collection-types/' + ATTRIBUTE_UID + '?' + params,
-            { method: 'GET', credentials: 'include', headers, signal }
+            { method: 'GET', credentials: 'include', signal }
         );
         if (!response.ok) throw new Error('Attribute API: ' + response.status);
         const data = await response.json();
@@ -776,10 +766,7 @@
         const colors = new Map();
         if (!ids.length || signal.aborted) return colors;
 
-        const headers = { Accept: 'application/json' };
-        const token = getToken();
-        if (token) headers.Authorization = 'Bearer ' + token;
-        const options = { method: 'GET', credentials: 'include', headers, signal };
+        const options = { method: 'GET', credentials: 'include', signal };
         const params = new URLSearchParams({
             page: '1', pageSize: String(ids.length), sort: 'id:ASC', locale
         });
@@ -788,7 +775,7 @@
         const expected = new Set(ids);
 
         try {
-            const response = await fetch('/content-manager/collection-types/' + SHADE_UID + '?' + params, options);
+            const response = await window.__tmStrapiApi.fetch('/content-manager/collection-types/' + SHADE_UID + '?' + params, options);
             if (!response.ok) throw new Error('Shade API: ' + response.status);
             const data = await response.json();
             if (!Array.isArray(data?.results) ||
@@ -807,10 +794,10 @@
 
         const missing = ids.filter(id => !colors.has(id));
         const query = new URLSearchParams({ locale });
-        for (let offset = 0; offset < missing.length && !signal.aborted; offset += 3) {
-            await Promise.all(missing.slice(offset, offset + 3).map(async id => {
+        for (let offset = 0; offset < missing.length && !signal.aborted; offset += window.__tmStrapiApi.policy.max) {
+            await Promise.all(missing.slice(offset, offset + window.__tmStrapiApi.policy.max).map(async id => {
                 try {
-                    const response = await fetch(
+                    const response = await window.__tmStrapiApi.fetch(
                         '/content-manager/collection-types/' + SHADE_UID + '/' + encodeURIComponent(id) + '?' + query,
                         options
                     );
@@ -903,33 +890,15 @@
                 if (complete) return;
             }
 
-            const first = pageData(
-                await fetchRelations(current.context, 1, signal), 1, API_PAGE_SIZE
-            );
-            if (current !== state || signal.aborted) return;
-
-            const items = [...first.items];
-            const seen = new Set(items.map(item => item.documentId));
-            showItems(current, items.slice(), first.total, items.length === first.total);
-
-            for (let page = 2; page <= first.count; page += 1) {
-                const next = pageData(
-                    await fetchRelations(current.context, page, signal), page, API_PAGE_SIZE
-                );
+            const items = [];
+            for await (const {data, page, total} of window.__tmStrapiApi.pages(
+                page => fetchRelations(current.context, page, signal),
+                {pageSize: API_PAGE_SIZE, key: item => item.documentId}
+            )) {
                 if (current !== state || signal.aborted) return;
-                if (next.total !== first.total || next.count !== first.count ||
-                    next.items.some(item => seen.has(item.documentId))) {
-                    throw new Error('Список торговых предложений изменился во время загрузки');
-                }
-                for (const item of next.items) {
-                    seen.add(item.documentId);
-                    items.push(item);
-                }
-                showItems(current, items.slice(), first.total, items.length === first.total);
-            }
-
-            if (items.length !== first.total) {
-                throw new Error('Загружены не все торговые предложения');
+                const next = pageData(data, page, API_PAGE_SIZE);
+                items.push(...next.items);
+                showItems(current, items.slice(), total, items.length === total);
             }
         } catch (error) {
             if (error?.name === 'AbortError' || current !== state) return;

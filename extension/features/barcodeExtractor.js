@@ -14,17 +14,7 @@
     }
 
     async function get(url) {
-        const token = window.__tmStrapiAuth?.getToken();
-        if (!token) throw new Error('Нет авторизации Strapi');
-
-        const response = await fetch(url, {
-            method: 'GET',
-            credentials: 'include',
-            headers: { Accept: 'application/json', Authorization: 'Bearer ' + token }
-        });
-
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        return response.json();
+        return window.__tmStrapiApi.get(url);
     }
 
     async function run() {

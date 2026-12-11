@@ -67,56 +67,7 @@
     const suffix = code.slice(end + endToken.length);
     const fileLiteral = JSON.stringify(file);
 
-    const fetchWrapper = `
-  const __tmNativeFetch = window.fetch.bind(window);
-  const fetch = async (...args) => {
-    const options = args[1] || {};
-    const method = String(options.method || 'GET').toUpperCase();
-    const maxAttempts = method === 'GET' ? 3 : 1;
-    let lastError = null;
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const response = await __tmNativeFetch(...args);
-        const transient = response.status === 429 || response.status >= 500;
-
-        if (!transient || attempt === maxAttempts) return response;
-
-        const retryAfter = Number(response.headers.get('Retry-After'));
-        const delay = Number.isFinite(retryAfter) && retryAfter > 0
-          ? retryAfter * 1000
-          : 500 * attempt;
-
-        console.warn(
-          '[Launcher] Временная ошибка ' + response.status +
-          ', повтор ' + (attempt + 1) + '/' + maxAttempts
-        );
-        await new Promise(resolve => setTimeout(resolve, delay));
-      } catch (error) {
-        lastError = error;
-
-        if (attempt === maxAttempts) {
-          const url = String(args[0] || '');
-          throw new Error(
-            'Network error после ' + maxAttempts + ' попыток: ' + url +
-            ' — ' + (error?.message || error)
-          );
-        }
-
-        console.warn(
-          '[Launcher] Network error, повтор ' +
-          (attempt + 1) + '/' + maxAttempts,
-          error
-        );
-        await new Promise(resolve => setTimeout(resolve, 500 * attempt));
-      }
-    }
-
-    throw lastError || new Error('Tool request failed');
-  };
-`;
-
-    return `${prefix}(async () => {\n  try {${fetchWrapper}${body}\n  } finally {\n    window.${ACTIVE_RUNS_KEY}?.delete(${fileLiteral});\n  }\n})();${suffix}`;
+    return `${prefix}(async () => {\n  try {${body}\n  } finally {\n    window.${ACTIVE_RUNS_KEY}?.delete(${fileLiteral});\n  }\n})();${suffix}`;
   }
 
 

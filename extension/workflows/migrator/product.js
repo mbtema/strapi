@@ -160,9 +160,10 @@
     async function readPages(size,previousTotal=null){
       let total=null,pages=null;
       const rows=[],seen=new Map();
-      for(let page=1;page<=10000;page++){
+      for await (const {data:result,page} of window.__tmStrapiApi.pages(page=>{
         const query=new URLSearchParams({locale:'ru',status,page:String(page),pageSize:String(size)});
-        const result=await request('/content-manager/relations/api::product.product/'+encodeURIComponent(id)+'/categories?'+query);
+        return request('/content-manager/relations/api::product.product/'+encodeURIComponent(id)+'/categories?'+query);
+      },{pageSize:size})) {
         const p=result?.pagination;
         if(!Array.isArray(result?.results)||p?.page!==page||!Number.isSafeInteger(p.total)||p.total<0||!Number.isSafeInteger(p.pageCount)||p.pageCount<0)throw Error('Некорректная пагинация categories');
         if(total===null){total=p.total;pages=p.pageCount;if(previousTotal!==null&&total!==previousTotal)throw Error('Изменилось количество categories');}
@@ -180,8 +181,6 @@
           seen.set(row.documentId,{id:row.id,page});
           rows.push({id:row.id,documentId:row.documentId,locale:'ru',title:row.title||row.name||row.documentId});
         }
-        if(page>=pages)break;
-        if(page===10000||!result.results.length)throw Error('Неполная пагинация categories');
       }
       if(rows.length!==total||new Set(rows.map(r=>r.id)).size!==total)throw Error('Получены не все categories');
       return rows;
@@ -358,7 +357,7 @@
     checkForm();
     const bitrix=window.__tmBitrix, ds=window.__tmStrapiDesignSystem;
     if(!bitrix?.readProductCard||!ds?.createToolStatus)throw Error('Выполните forceUpdate()');
-    const token=window.__tmStrapiAuth?.getToken();
+    const token=window.__tmStrapiApi?.getToken();
     if(!token)throw Error('Не найден Admin JWT');
     report.documentId=id;
     report.locale='ru';
@@ -403,14 +402,8 @@
     ui.setProgress(0,2);
     ui.phase.textContent='Read · Strapi';
     const request=async(path,options={})=>{
-      const headers={Authorization:'Bearer '+token,Accept:'application/json'};
-      if(typeof options.body==='string')headers['Content-Type']='application/json';
       const {optional,...fetchOptions}=options;
-      const response=await fetch(path,{...fetchOptions,headers,credentials:'include',cache:'no-store'});
-      if(optional&&response.status===404)return null;
-      if(!response.ok)throw Error((options.method||'GET')+' '+path+' · HTTP '+response.status+' '+(await response.text()).slice(0,400));
-      if(response.status===204)return null;
-      return response.json();
+      return window.__tmStrapiApi.request(path,fetchOptions,{allow404:optional});
     };
     const guard=()=>{checkPage(id);checkForm();};
     const categories=categoryTools(request,id,report);

@@ -7,10 +7,9 @@
   const attributeUid = 'api::attribute.attribute';
   const base = '/content-manager/collection-types';
   const journal = 'tmProductLocalePilotPendingV1';
-  const token = window.__tmStrapiAuth?.getToken() || '';
+  const token = window.__tmStrapiApi?.getToken() || '';
   const pendingKey = 'tmProductLocalePendingV2';
   const runId = new Date().toISOString();
-  const nativeFetch = window.fetch.bind(window);
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
   const block = message => { throw Object.assign(new Error(message), { blocked: true }); };
   assert(token, 'JWT не найден');
@@ -35,12 +34,20 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   let db, ui, stopButton, startButton, exportButton, backupButton, scan={ru:0,kk:0,ruTotal:0,kkTotal:0}, phase='Config', syncStart=0;
-  const adaptive={min:5,start:10,max:40,step:5,growAfterSuccesses:20,minThroughputGainRatio:.03,underperformingLevelsBeforeLock:2};
-  function tuningState(){return {current:adaptive.start,bestConcurrency:adaptive.start,bestThroughput:0,underperforming:0,locked:false,stageRequests:0,stageWallMs:0};}
-  const tuning={list:tuningState(),detail:tuningState()};
-  let lane='list',active=0,cooldown=0,wake=null;
-  const queue=[];
-  const currentTuning=()=>tuning[lane];
+  const adaptive = window.__tmStrapiApi.policy;
+  let lane='list', active=0;
+  const tuning = {list: null, detail: null};
+  const currentTuning=()=>{
+    const stats=window.__tmStrapiApi.stats();
+    const current={...stats,current:stats.currentLimit};
+    tuning[lane]=current;
+    return current;
+  };
+  const onWave = entry => {
+    currentTuning();
+    report.benchmark.push({phase,lane,...entry});
+    if(entry.tuningAction)console.info('[Locale] Adaptive GET',entry);
+  };
   const statuses=new Set(['draft','published','modified']);
   function counts(){
     const c={created:0,published:0,success:0,blocked:0,skipped:0,errors:0,allowedChanges:0,unpublishedDependencies:0};
@@ -152,68 +159,6 @@
       }
     }catch(e){console.warn('[Product Locale]',e);render(e.message);}
   }
-  function resetStage(state){state.stageRequests=0;state.stageWallMs=0;}
-  function evaluate(state){
-    if(state.locked||state.stageRequests<adaptive.growAfterSuccesses||state.stageWallMs<=0)return {action:'',stageThroughput:null};
-    const stageThroughput=state.stageRequests/(state.stageWallMs/1000);
-    let action='';
-    if(!state.bestThroughput||stageThroughput>=state.bestThroughput*(1+adaptive.minThroughputGainRatio)){
-      action=state.bestThroughput?'new-best':'baseline';
-      state.bestThroughput=stageThroughput;state.bestConcurrency=state.current;state.underperforming=0;
-    }else{
-      state.underperforming++;
-      action='probe-next';
-    }
-    if(state.underperforming>=adaptive.underperformingLevelsBeforeLock||state.current>=adaptive.max){
-      state.current=state.bestConcurrency;state.locked=true;action='lock-best';
-    }else state.current=Math.min(adaptive.max,state.current+adaptive.step);
-    resetStage(state);
-    return {action,stageThroughput};
-  }
-  function backoff(state,retryMs){
-    state.current=Math.max(adaptive.min,Math.floor(state.current/2));
-    state.bestConcurrency=state.current;state.bestThroughput=0;state.underperforming=0;state.locked=false;resetStage(state);
-    cooldown=Math.max(cooldown,Date.now()+Math.max(1000,retryMs));
-  }
-  function retryAfter(response){
-    const raw=response?.headers?.get('Retry-After');
-    const ms=raw?(Number.isFinite(Number(raw))?Number(raw)*1000:Date.parse(raw)-Date.now()):1000;
-    return Number.isFinite(ms)?ms:1000;
-  }
-  function pump(){
-    if(active||!queue.length||wake!==null)return;
-    wake=setTimeout(()=>{
-      wake=null;
-      if(active||!queue.length)return;
-      if(Date.now()<cooldown){pump();return;}
-      void wave();
-    },Math.max(0,cooldown-Date.now()));
-  }
-  async function wave(){
-    const state=currentTuning(),configured=state.current,batch=queue.splice(0,configured),started=performance.now(),waveLane=lane,wavePhase=phase;
-    active=batch.length;
-    const settled=await Promise.all(batch.map(async job=>{
-      const start=performance.now();
-      try{
-        const value=await job.fn(),response=value.response;
-        return {job,value,ok:response.ok&&value.json!==null,transient:response.status===429||response.status>=500,retryMs:retryAfter(response),duration:performance.now()-start};
-      }catch(error){
-        return {job,error,ok:false,transient:true,retryMs:1000,duration:performance.now()-start};
-      }
-    }));
-    const wallMs=Math.max(1,performance.now()-started),success=settled.filter(x=>x.ok).length,failed=batch.length-success,transient=settled.filter(x=>x.transient);
-    let evaluation={action:'',stageThroughput:null};
-    if(transient.length){backoff(state,Math.max(...transient.map(x=>x.retryMs)));evaluation.action='backoff-transient';}
-    else if(failed){resetStage(state);evaluation.action='hold-on-error';}
-    else if(!state.locked&&batch.length===configured){state.stageRequests+=success;state.stageWallMs+=wallMs;evaluation=evaluate(state);}
-    const entry={phase:wavePhase,lane:waveLane,wave:report.benchmark.length+1,concurrency:batch.length,requests:batch.length,success,failed,transientFailed:transient.length,avgMs:Math.round(settled.reduce((n,x)=>n+x.duration,0)/batch.length),wallMs:Math.round(wallMs),throughput:Number((batch.length/(wallMs/1000)).toFixed(2)),stageThroughput:evaluation.stageThroughput===null?null:Number(evaluation.stageThroughput.toFixed(2)),bestConcurrency:state.bestConcurrency,bestThroughput:state.bestThroughput?Number(state.bestThroughput.toFixed(2)):null,tuningAction:evaluation.action,nextConcurrency:state.current};
-    report.benchmark.push(entry);
-    if(evaluation.action)console.info('[Product Locale] Adaptive GET',entry);
-    active=0;
-    for(const x of settled){if(x.error)x.job.reject(x.error);else x.job.resolve(x.value);}
-    pump();
-  }
-  function scheduled(fn){return new Promise((resolve,reject)=>{queue.push({fn,resolve,reject});pump();});}
   async function parallel(items,fn){
     const settled=await Promise.allSettled(items.map(fn));
     const error=settled.find(x=>x.status==='rejected');
@@ -227,27 +172,22 @@
       assert((method==='PUT'&&/^\/content-manager\/collection-types\/api::product\.product\/[a-z0-9]+\?locale=kk$/.test(path))||(method==='POST'&&/^\/content-manager\/collection-types\/api::product\.product\/[a-z0-9]+\/actions\/publish\?locale=kk$/.test(path)),'Запрещённая запись');
       const p=JSON.parse(localStorage.getItem(pendingKey)||'null');
       assert(p?.runId===runId&&path.includes('/'+p.documentId+(method==='PUT'?'?':'/'))&&p.stage===(method==='PUT'?'create_pending':'publish_pending'),'Нет подтверждённого checkpoint');
-      assert(active===0&&queue.length===0,'GET ещё выполняются');
+      assert(active===0,'GET ещё выполняются');
     }
-    const attempt=async()=>{
-      report.requests++;report.counters[method]++;
-      let response;
-      try{response=await nativeFetch(path,{method,cache:'no-store',credentials:'same-origin',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});}
-      catch(e){throw e;}
+    if(method==='GET')active++;
+    try {
+      const response=await window.__tmStrapiApi.fetch(path,{method,...(body===undefined?{}:{body:JSON.stringify(body)})},{
+        
+        onAttempt:()=>{report.requests++;report.counters[method]++;},
+        onRetry:()=>report.retries++,
+        onWave
+      });
       const raw=await response.text();
       let json;try{json=JSON.parse(raw);}catch{json=null;}
-      return {response,raw,json};
-    };
-    for(let n=1;n<=(method==='GET'?3:1);n++){
-      let result;
-      try{result=method==='GET'?await scheduled(attempt):await attempt();}
-      catch(e){if(method!=='GET'||n===3)throw e;report.retries++;continue;}
-      const {response,raw,json}=result;
-      if(method==='GET'&&(response.status===429||response.status>=500)&&n<3){report.retries++;continue;}
       assert(response.ok,method+' HTTP '+response.status+': '+path+' '+raw.slice(0,400));
       assert(json!==null,method+' HTTP '+response.status+': не JSON '+path);
       return {json,http:response.status};
-    }
+    } finally {if(method==='GET')active--;}
   }
   async function detail(type,id,locale,status) {
     const {json} = await request(`${base}/${type}/${encodeURIComponent(id)}?locale=${locale}&status=${status}`);
@@ -260,8 +200,7 @@
     assert(Number.isInteger(count) && count >= 0, `Нет count ${type}/${id}/${field}`);
     const rows = []; let pages = 1;
     if (!count) return rows;
-    for (let page=1; page<=pages; page++) {
-      const {json} = await request(`/content-manager/relations/${type}/${id}/${field}?locale=${locale}&status=${status}&page=${page}&pageSize=100`);
+    for await (const {data: json, page} of window.__tmStrapiApi.pages(async (page, size) => (await request(`/content-manager/relations/${type}/${id}/${field}?locale=${locale}&status=${status}&page=${page}&pageSize=${size}`)).json, {pageSize:100})) {
       const p = json.pagination;
       assert(Array.isArray(json.results) && p?.page === page && p.total === count && Number.isInteger(p.pageCount) && p.pageCount >= 1 && (page === 1 || pages === p.pageCount), `Пагинация ${id}/${field}`);
       pages = p.pageCount;
@@ -589,19 +528,17 @@
       }
       scan[locale]=map.size;render();
     }
-    consume(await read(1),1);
-    for(let p=2;p<=pages;){
-      if(stopped())throw Object.assign(new Error('Остановлено'),{stopped:true});
-      const batch=Array.from({length:Math.min(currentTuning().current,pages-p+1)},(_,i)=>p+i);
-      p+=batch.length;
-      const results=await parallel(batch,read);
-      results.forEach((r,i)=>consume(r,batch[i]));
+    for await (const {data, page} of window.__tmStrapiApi.pages(async page => {
+      const {rows,p}=await read(page);
+      return {results:rows,pagination:p};
+    }, {pageSize:100,parallel:true,guard:()=>{if(stopped())throw Object.assign(new Error('Остановлено'),{stopped:true});}})) {
+      consume({rows:data.results,p:data.pagination},page);
     }
     assert(map.size===total,'Неполная выгрузка '+locale);
     return map;
   }
   async function audit(){
-    assert(!active&&!queue.length,'Нельзя менять режим чтения при активных GET');
+    assert(!active,'Нельзя менять режим чтения при активных GET');
     lane='list';
     scan={ru:0,kk:0,ruTotal:0,kkTotal:0};
     const [ru,kk]=await parallel(['ru','kk'],list);

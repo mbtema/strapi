@@ -3,7 +3,7 @@
 
   const LOCALE = 'ru';
   const PAGE_SIZE = 100;
-  const CONCURRENCY = 8;
+  const CONCURRENCY = window.__tmStrapiApi.policy.max;
   const FILE_NAME = 'brand-active-products.csv';
 
   try {
@@ -17,27 +17,14 @@
       throw new Error('Откройте конкретную запись Brand');
     }
 
-    const token = window.__tmStrapiAuth?.getToken() || '';
+    const token = window.__tmStrapiApi?.getToken() || '';
 
     if (typeof token !== 'string' || !token) {
       throw new Error('Не найден Admin JWT');
     }
 
     async function get(path) {
-      const response = await fetch(path, {
-        method: 'GET',
-        credentials: 'include',
-        headers: {
-          Accept: 'application/json',
-          Authorization: 'Bearer ' + token
-        }
-      });
-
-      if (!response.ok) {
-        throw new Error('HTTP ' + response.status + ': ' + path);
-      }
-
-      return response.json();
+      return window.__tmStrapiApi.get(path);
     }
 
     const relationBase =
@@ -70,36 +57,10 @@
     console.log('[brandActiveProducts] Brand:', brandId);
     console.log('[brandActiveProducts] Чтение relation products...');
 
-    const first = await relationPage(1);
-    const total = Number(first.pagination.total);
-    const pageCount = Number(first.pagination.pageCount);
-
-    if (!Number.isInteger(total) || total < 0 ||
-        !Number.isInteger(pageCount) || pageCount < 0 ||
-        (total > 0 && pageCount === 0)) {
-      throw new Error('Некорректная pagination relation');
-    }
-
-    const relations = [...first.results];
-
-    for (let page = 2; page <= pageCount; page++) {
-      const result = await relationPage(page);
-
-      if (Number(result.pagination.total) !== total ||
-          Number(result.pagination.pageCount) !== pageCount) {
-        throw new Error('Pagination relation изменилась во время чтения');
-      }
-
-      relations.push(...result.results);
-      console.log(
-        '[brandActiveProducts] Relation: ' + relations.length + '/' + total
-      );
-    }
-
-    if (relations.length !== total) {
-      throw new Error(
-        'Relation неполная: ' + relations.length + '/' + total
-      );
+    const relations = [];
+    for await (const page of window.__tmStrapiApi.pages(relationPage, {pageSize: PAGE_SIZE, parallel: true, key: row => row.documentId})) {
+      relations.push(...page.rows);
+      console.log('[brandActiveProducts] Relation: ' + relations.length + '/' + page.total);
     }
 
     const allIds = relations.map(item => item?.documentId);

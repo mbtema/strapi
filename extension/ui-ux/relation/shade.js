@@ -8,15 +8,12 @@
     const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
     const CACHE_TTL = 60000;
     const ERROR_TTL = 15000;
-    const MAX_PARALLEL = 3;
 
     window[CLEANUP]?.();
 
     const cache = new Map();
-    const queue = [];
     const tracked = new Set();
     const controller = new AbortController();
-    let pending = 0;
     let frame = 0;
     let stopped = false;
 
@@ -68,22 +65,15 @@
         tracked.add(button);
     }
 
-    function getToken() {
-        return window.__tmStrapiAuth?.getToken() || '';
-    }
-
     async function load(entry) {
         const params = new URLSearchParams();
         if (entry.locale) params.set('locale', entry.locale);
         const query = params.toString();
-        const headers = { Accept: 'application/json' };
-        const token = getToken();
-        if (token) headers.Authorization = 'Bearer ' + token;
 
-        const response = await fetch(
+        const response = await window.__tmStrapiApi.fetch(
             '/content-manager/collection-types/' + TARGET + '/' +
             encodeURIComponent(entry.documentId) + (query ? '?' + query : ''),
-            { method: 'GET', headers, credentials: 'include', signal: controller.signal }
+            { signal: controller.signal }
         );
 
         if (!response.ok) throw new Error('Shade API: ' + response.status);
@@ -94,24 +84,18 @@
         return data.hexes.map(item => String(item?.hex || '').trim()).filter(value => HEX.test(value));
     }
 
-    function pump() {
-        while (!stopped && pending < MAX_PARALLEL && queue.length) {
-            const entry = queue.shift();
-            pending++;
-            load(entry).then(colors => {
-                entry.colors = colors;
-                entry.expires = Date.now() + CACHE_TTL;
-            }).catch(error => {
-                entry.colors = [];
-                entry.expires = Date.now() + ERROR_TTL;
-                if (!stopped) console.warn('[relationShade]', entry.documentId, error);
-            }).finally(() => {
-                entry.loading = false;
-                pending--;
-                schedule();
-                pump();
-            });
-        }
+    function enqueue(entry) {
+        load(entry).then(colors => {
+            entry.colors = colors;
+            entry.expires = Date.now() + CACHE_TTL;
+        }).catch(error => {
+            entry.colors = [];
+            entry.expires = Date.now() + ERROR_TTL;
+            if (!stopped) console.warn('[relationShade]', entry.documentId, error);
+        }).finally(() => {
+            entry.loading = false;
+            schedule();
+        });
     }
 
     function lookup(key, relation) {
@@ -120,8 +104,7 @@
 
         entry = { ...relation, loading: true, colors: [], expires: 0 };
         cache.set(key, entry);
-        queue.push(entry);
-        pump();
+        enqueue(entry);
         return entry;
     }
 
@@ -176,7 +159,6 @@
         window.removeEventListener('popstate', schedule);
         cancelAnimationFrame(frame);
         controller.abort();
-        queue.length = 0;
         cache.clear();
         for (const button of tracked) clear(button);
     };

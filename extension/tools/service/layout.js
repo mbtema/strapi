@@ -47,23 +47,14 @@
     }
   }
 
-  const adminToken = window.__tmStrapiAuth?.getToken() || '';
+  const adminToken = window.__tmStrapiApi?.getToken() || '';
 
   if (!adminToken) {
     throw new Error('[layout] Не найден jwtToken в Cookie');
   }
 
-  const headers = {
-    Accept: 'application/json',
-    Authorization: 'Bearer ' + adminToken
-  };
-
   async function getConfiguration(label) {
-    const response = await fetch(CONFIG_URL, {
-      method: 'GET',
-      credentials: 'include',
-      headers
-    });
+    const response = await window.__tmStrapiApi.fetch(CONFIG_URL);
 
     if (!response.ok) {
       const body = await response.text().catch(() => '');
@@ -90,13 +81,8 @@
   }
 
   async function putConfiguration(payload) {
-    const response = await fetch(CONFIG_URL, {
+    const response = await window.__tmStrapiApi.fetch(CONFIG_URL, {
       method: 'PUT',
-      credentials: 'include',
-      headers: {
-        ...headers,
-        'Content-Type': 'application/json'
-      },
       body: JSON.stringify(payload)
     });
 

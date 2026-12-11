@@ -20,8 +20,7 @@
   async function relations(id, size = 100) {
     const all = [], seen = new Map();
     let total, pages;
-    for (let page = 1; page <= (pages ?? 1); page++) {
-      const r = await request('/content-manager/relations/' + uid + '/' + id + '/products?status=draft&locale=' + locale + '&pageSize=' + size + '&page=' + page);
+    for await (const {data:r,page} of window.__tmStrapiApi.pages(page => request('/content-manager/relations/' + uid + '/' + id + '/products?status=draft&locale=' + locale + '&pageSize=' + size + '&page=' + page), {pageSize:size})) {
       const p = r.pagination;
       if (!p || !Array.isArray(r.results) || !Number.isInteger(p.total) || p.total < 0 || p.page !== page || p.pageSize !== size || !Number.isInteger(p.pageCount) || p.pageCount < 0 || (p.total ? p.pageCount !== Math.ceil(p.total / size) : p.pageCount > 1)) throw Error('Некорректная пагинация: ' + id);
       if (page === 1) { total = p.total; pages = p.pageCount; }
@@ -107,7 +106,7 @@
   try {
     const locale=route();
     checkForm();
-    const token=window.__tmStrapiAuth?.getToken();
+    const token=window.__tmStrapiApi?.getToken();
     if(!token) throw Error('Не найден Admin JWT');
     const ds=window.__tmStrapiDesignSystem;
     if(!ds?.createToolStatus) throw Error('Обновите расширения: forceUpdate()');
@@ -119,9 +118,7 @@
     window.relationCleanupReport=report;
     async function request(url,body) {
       const method=body===undefined?'GET':'PUT';
-      const response=await fetch(url,{method,cache:'no-store',credentials:'include',headers:{Accept:'application/json',Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
-      if(!response.ok) throw Error(method+' HTTP '+response.status+': '+(await response.text()).slice(0,500));
-      return response.json();
+      return window.__tmStrapiApi.request(url,{method,...(body===undefined?{}:{body:JSON.stringify(body)})});
     }
     const core=createCleanup(request,locale);
     const progress=(done,total)=>{

@@ -2,13 +2,13 @@
   'use strict';
   const UID = 'api::product.product', ATTR = 'api::attribute.attribute';
   const BASE = '/content-manager/collection-types/', LOCALE = 'ru';
-  const SIZE = 100, CONCURRENCY = 4, PAUSE = 350;
+  const SIZE = 100, CONCURRENCY = window.__tmStrapiApi.policy.max, PAUSE = 350;
   const KEY = 'tmCheckNewbiesPendingV1', LOCK = '__tmCheckNewbiesRunning', TAG = '[checkNewbies]';
   const TEXT = ['name1'];
   const MEDIA = ['detail_picture'];
   const REL = ['attributes', 'brand', 'categories'];
   const SCALAR = ['name', 'newFrom1C', ...TEXT, ...MEDIA];
-  const ds = window.__tmStrapiDesignSystem, token = window.__tmStrapiAuth?.getToken();
+  const ds = window.__tmStrapiDesignSystem, token = window.__tmStrapiApi?.getToken();
   if (window[LOCK]) throw Error('Проверка уже запущена');
   if (!ds?.createToolStatus) throw Error('Выполните forceUpdate()');
   if (!token) throw Error('Нет авторизации Strapi');
@@ -29,13 +29,8 @@
   const path = (uid, id) => BASE + uid + '/' + encodeURIComponent(id);
   const unwrap = v => v && typeof v === 'object' && own(v, 'data') ? v.data : v;
   async function request(p, method = 'GET', body) {
-    report.requests++;
-    const res = await fetch(p, { method, credentials: 'include',
-      headers: { Accept: 'application/json', Authorization: 'Bearer ' + token,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    ensure(res.ok, method + ' HTTP ' + res.status + ': ' + p);
-    return res.json();
+    return window.__tmStrapiApi.request(p, {method, ...(body === undefined ? {} : {body: JSON.stringify(body)})},
+      {onAttempt: () => report.requests++});
   }
   async function read(uid, id, status = 'draft') {
     const { data } = await request(url(path(uid, id), { locale: LOCALE, status }));
@@ -72,9 +67,8 @@
     async function collect(size, retry) {
       const rows = [], seen = new Map();
       let total = null, pages = 1;
-      for (let page = 1; page <= pages; page++) {
-        const data = await request(url('/content-manager/relations/' + UID + '/' + encodeURIComponent(id) + '/' + field,
-          { locale: LOCALE, status: 'draft', page, pageSize: size }));
+      for await (const {data, page} of window.__tmStrapiApi.pages(page => request(url('/content-manager/relations/' + UID + '/' + encodeURIComponent(id) + '/' + field,
+        {locale: LOCALE, status: 'draft', page, pageSize: size})), {pageSize: size})) {
         const p = pagination(data, page, size);
         if (total === null) {
           total = p.total; pages = p.pageCount;
@@ -173,13 +167,15 @@
   async function scan() {
     const seen = new Set(), output = [];
     let pages = 1, prev = 0;
-    for (let page = 1; page <= pages; page++) {
+    for await (const {data, page} of window.__tmStrapiApi.pages(page => {
       guard();
       const q = { locale: LOCALE, status: 'draft', page, pageSize: SIZE, sort: 'id:ASC' };
       for (const k of MEDIA) q['populate[' + k + '][fields][0]'] = 'id';
       for (const k of REL) q['populate[' + k + '][fields][0]'] = 'documentId';
       q['populate[attributes][fields][1]'] = 'barcode';
-      const data = await request(url(BASE + UID, q)), p = pagination(data, page, SIZE);
+      return request(url(BASE + UID, q));
+    }, {pageSize: SIZE, parallel: true, guard})) {
+      const p = pagination(data, page, SIZE);
       if (page === 1) { report.total = p.total; pages = p.pageCount; }
       ensure(p.total === report.total && p.pageCount === pages, 'Изменилось количество Product');
       const rows = data.results.map(unwrap);

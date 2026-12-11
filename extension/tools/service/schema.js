@@ -9,7 +9,7 @@
   if (!/^(?:api|plugin)::[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$/.test(uid) ||
       (id && !/^[a-zA-Z0-9]+$/.test(id))) throw Error('Некорректный UID или documentId');
 
-  const token = window.__tmStrapiAuth?.getToken() || '';
+  const token = window.__tmStrapiApi?.getToken() || '';
   if (!token) throw Error('Не найден Admin jwtToken');
 
   const ds = window.__tmStrapiDesignSystem;
@@ -45,9 +45,7 @@
   async function get(path, optional = false) {
     if (stopped) throw Error('Остановлено пользователем');
     try {
-      const response = await fetch(path, {
-        method: 'GET', cache: 'no-store', credentials: 'include',
-        headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+      const response = await window.__tmStrapiApi.fetch(path, {
         signal: controller.signal
       });
       if (optional && response.status === 404) return null;

@@ -21,15 +21,10 @@
     throw new Error('Открой карточку корневой категории');
   }
 
-  const adminToken = window.__tmStrapiAuth?.getToken() || '';
+  const adminToken = window.__tmStrapiApi?.getToken() || '';
   if (!adminToken) {
     throw new Error('Не найден jwtToken в Cookie');
   }
-
-  const headers = {
-    Accept: 'application/json',
-    Authorization: `Bearer ${adminToken}`
-  };
 
   const getRows = json => {
     if (Array.isArray(json?.results)) return json.results;
@@ -46,11 +41,7 @@
     null;
 
   async function getJson(url, label) {
-    const response = await fetch(url, {
-      method: 'GET',
-      credentials: 'include',
-      headers
-    });
+    const response = await window.__tmStrapiApi.fetch(url);
 
     if (!response.ok) {
       const body = await response.text().catch(() => '');
@@ -64,48 +55,14 @@
 
   async function getAllRelation(categoryDocumentId, field) {
     const all = [];
-    let page = 1;
-
-    while (true) {
-      const params = new URLSearchParams({
-        locale: LOCALE,
-        page: String(page),
-        pageSize: String(PAGE_SIZE)
-      });
-
-      const json = await getJson(
-        `/content-manager/relations/${CATEGORY_UID}/${encodeURIComponent(categoryDocumentId)}/${field}?${params}`,
-        `${categoryDocumentId} relation ${field} page ${page}`
-      );
-
-      const items = getRows(json);
-
-      if (!Array.isArray(items)) {
-        throw new Error(
-          `${categoryDocumentId} relation ${field}: неожиданный ответ API`
-        );
-      }
-
-      all.push(...items);
-
-      const pagination = getPagination(json);
-      const pageCount = Number(pagination?.pageCount);
-
-      if (Number.isFinite(pageCount) && pageCount > 0) {
-        if (page >= pageCount) break;
-      } else if (items.length < PAGE_SIZE) {
-        break;
-      }
-
-      if (!items.length) {
-        throw new Error(
-          `${categoryDocumentId} relation ${field}: пустая страница ${page} до конца pagination`
-        );
-      }
-
-      page++;
+    for await (const page of window.__tmStrapiApi.pages(async (page, pageSize) => {
+      const params = new URLSearchParams({locale: LOCALE, page: String(page), pageSize: String(pageSize)});
+      const json = await getJson(`/content-manager/relations/${CATEGORY_UID}/${encodeURIComponent(categoryDocumentId)}/${field}?${params}`,
+        `${categoryDocumentId} relation ${field} page ${page}`);
+      return {results: getRows(json), pagination: getPagination(json)};
+    }, {pageSize: PAGE_SIZE, parallel: true, key: row => row.documentId})) {
+      all.push(...page.rows);
     }
-
     return all;
   }
 

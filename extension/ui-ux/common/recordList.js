@@ -35,10 +35,6 @@
     let idToDocumentId = new Map();
     let mappingPromise = null;
 
-    function getAdminToken() {
-        return window.__tmStrapiAuth?.getToken() || '';
-    }
-
     function ensureStyle() {
         if (document.getElementById(STYLE_ID)) return;
         const style = document.createElement('style');
@@ -335,57 +331,19 @@
     }
 
     async function fetchCurrentPageMap(context) {
-        const headers = { Accept: 'application/json' };
-        const token = getAdminToken();
-        if (token) headers.Authorization = `Bearer ${token}`;
-
         const url = `/content-manager/collection-types/${context.uid}?${context.params.toString()}`;
-
-        for (let attempt = 1; attempt <= 2; attempt++) {
-            try {
-                const response = await fetch(url, {
-                    method: 'GET',
-                    credentials: 'include',
-                    headers
-                });
-
-                const transient = response.status === 429 || response.status >= 500;
-
-                if (!response.ok) {
-                    if (transient && attempt < 2) {
-                        await new Promise(resolve => setTimeout(resolve, 400));
-                        continue;
-                    }
-
-                    throw new Error(`HTTP ${response.status}`);
-                }
-
-                const json = await response.json();
-                const rows = getRows(json);
-                const map = new Map();
-
-                for (const item of rows) {
-                    if (item?.id == null || !item?.documentId) continue;
-                    map.set(String(item.id), String(item.documentId));
-                }
-
-                return map;
-            } catch (error) {
-                if (attempt < 2) {
-                    await new Promise(resolve => setTimeout(resolve, 400));
-                    continue;
-                }
-
-                console.warn(
-                    '[record-list] Не удалось получить documentId для текущей страницы; используется row.click fallback',
-                    error
-                );
-
-                return new Map();
+        try {
+            const json = await window.__tmStrapiApi.get(url, {attempts: 2});
+            const map = new Map();
+            for (const item of getRows(json)) {
+                if (item?.id == null || !item?.documentId) continue;
+                map.set(String(item.id), String(item.documentId));
             }
+            return map;
+        } catch (error) {
+            console.warn('[record-list] Не удалось получить documentId для текущей страницы; используется row.click fallback', error);
+            return new Map();
         }
-
-        return new Map();
     }
 
     async function ensureCurrentPageMap(context) {

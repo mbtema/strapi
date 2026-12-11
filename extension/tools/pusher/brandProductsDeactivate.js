@@ -21,7 +21,7 @@
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   function adminToken() {
-    const token = window.__tmStrapiAuth?.getToken() || '';
+    const token = window.__tmStrapiApi?.getToken() || '';
     if (!token) throw new Error('Не найден Admin JWT');
     return token;
   }
@@ -79,47 +79,10 @@
       throw new Error('Откройте карточку конкретного Brand в Strapi Admin');
     }
 
-    const token = adminToken();
-    const headers = {
-      Accept: 'application/json',
-      Authorization: 'Bearer ' + token
-    };
+    adminToken();
 
     async function request(url, method = 'GET', body) {
-      const attempts = method === 'GET' ? 3 : 1;
-      for (let attempt = 1; attempt <= attempts; attempt++) {
-        let response;
-        try {
-          response = await fetch(url, {
-            method,
-            credentials: 'include',
-            headers: {
-              ...headers,
-              ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
-            },
-            ...(body === undefined ? {} : { body: JSON.stringify(body) })
-          });
-        } catch (error) {
-          if (attempt === attempts) throw error;
-          await sleep(500 * attempt);
-          continue;
-        }
-
-        if (response.ok) {
-          const text = await response.text();
-          return text ? JSON.parse(text) : null;
-        }
-
-        if (method === 'GET' && attempt < attempts &&
-            (response.status === 429 || response.status >= 500)) {
-          await sleep(500 * attempt);
-          continue;
-        }
-
-        const message = (await response.text().catch(() => '')).slice(0, 300);
-        throw new Error(method + ' ' + url + ': HTTP ' + response.status + ' ' + message);
-      }
-      throw new Error('Запрос не выполнен: ' + url);
+      return window.__tmStrapiApi.request(url, {method, ...(body === undefined ? {} : {body: JSON.stringify(body)})}, {writeLimit: 4});
     }
 
     const relationBase = '/content-manager/relations/' + BRAND_UID + '/' +
@@ -148,23 +111,14 @@
     }
 
     console.log('[brandProductsDeactivate] Brand:', brandDocumentId);
-    const first = await relationPage(1);
-    const items = [...first.items];
-
-    for (let page = 2; page <= first.pageCount; page++) {
-      if (window.brandProductsDeactivateStop) {
-        throw new Error('Остановлено до записи: CSV не сформирован');
-      }
+    const items = [];
+    for await (const page of window.__tmStrapiApi.pages(async page => {
       const result = await relationPage(page);
-      if (result.total !== first.total || result.pageCount !== first.pageCount) {
-        throw new Error('Pagination Brand.products изменилась во время чтения');
-      }
-      items.push(...result.items);
-      console.log('[brandProductsDeactivate] Прочитано Product:', items.length, '/', first.total);
-    }
-
-    if (items.length !== first.total) {
-      throw new Error('Relation Brand.products неполная: ' + items.length + '/' + first.total);
+      return {results: result.items, pagination: {page, total: result.total, pageCount: result.pageCount}};
+    }, {pageSize: PAGE_SIZE, parallel: true, key: row => row.documentId,
+      guard: () => {if (window.brandProductsDeactivateStop) throw Error('Остановлено до записи: CSV не сформирован');}})) {
+      items.push(...page.rows);
+      console.log('[brandProductsDeactivate] Прочитано Product:', items.length, '/', page.total);
     }
 
     const ids = items.map(item => item?.documentId);

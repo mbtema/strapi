@@ -210,18 +210,13 @@
     'verifyStatus'
   ];
 
-  const adminToken = window.__tmStrapiAuth?.getToken() || '';
+  const adminToken = window.__tmStrapiApi?.getToken() || '';
 
   if (!adminToken) {
     throw new Error(
       '[products-category-mirror-sync] Не найден jwtToken в Cookie'
     );
   }
-
-  const baseHeaders = {
-    Accept: 'application/json',
-    Authorization: 'Bearer ' + adminToken
-  };
 
   const getRows = json => Array.isArray(json?.results)
     ? json.results
@@ -260,21 +255,8 @@
     task.targetCategories.map(category => category.documentId);
 
   async function getJson(url, label) {
-    const response = await fetch(url, {
-      method: 'GET',
-      credentials: 'include',
-      headers: baseHeaders
-    });
-
-    if (!response.ok) {
-      const body = await response.text().catch(() => '');
-      throw new Error(
-        label + ': HTTP ' + response.status +
-        (body ? ' — ' + body.slice(0, 300) : '')
-      );
-    }
-
-    return response.json();
+    try { return await window.__tmStrapiApi.get(url); }
+    catch (error) { throw Error(label + ': ' + error.message); }
   }
 
   async function getCategoryDetail(documentId) {
@@ -313,43 +295,15 @@
 
   async function getCategoryProducts(category, phase) {
     const products = new Map();
-    let page = 1;
-
-    while (true) {
-      const params = new URLSearchParams({
-        locale: LOCALE,
-        page: String(page),
-        pageSize: String(PAGE_SIZE)
-      });
-
-      const json = await getJson(
-        '/content-manager/relations/' +
-          CATEGORY_UID + '/' +
-          encodeURIComponent(category.documentId) +
-          '/product?' + params,
-        phase + ' | ' + category.documentId + ' | page ' + page
-      );
-
-      const items = getRows(json);
-      const pagination = getPagination(json);
-
-      for (const item of items) {
-        if (!item?.documentId) continue;
-        products.set(item.documentId, item);
-      }
-
-      const explicitPageCount = Number(pagination?.pageCount || 0);
-
-      if (explicitPageCount > 0) {
-        if (page >= explicitPageCount) break;
-      } else if (items.length < PAGE_SIZE) {
-        break;
-      }
-
-      if (!items.length) break;
-      page++;
+    for await (const page of window.__tmStrapiApi.pages(async (page, pageSize) => {
+      const params = new URLSearchParams({locale: LOCALE, page: String(page), pageSize: String(pageSize)});
+      const json = await getJson('/content-manager/relations/' + CATEGORY_UID + '/' +
+        encodeURIComponent(category.documentId) + '/product?' + params,
+        phase + ' | ' + category.documentId + ' | page ' + page);
+      return {results: getRows(json), pagination: getPagination(json)};
+    }, {pageSize: PAGE_SIZE, parallel: true, key: row => row.documentId, allowMissingPage: true})) {
+      for (const item of page.rows) products.set(item.documentId, item);
     }
-
     return products;
   }
 
@@ -541,7 +495,7 @@
     };
   }
 
-  async function publishTask(task) {
+  async function publishTask(task, writeLimit) {
     const startedAt = performance.now();
     const url =
       '/content-manager/collection-types/' +
@@ -564,15 +518,7 @@
     let response;
 
     try {
-      response = await fetch(url, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          ...baseHeaders,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(payload)
-      });
+      response = await window.__tmStrapiApi.fetch(url, {method: 'POST', body: JSON.stringify(payload)}, {writeLimit});
     } catch (error) {
       return {
         ok: false,
@@ -624,106 +570,6 @@
     let cursor = 0;
     let wave = 0;
 
-    const resetStage = () => {
-      adaptiveState.stageRequests = 0;
-      adaptiveState.stageSuccesses = 0;
-      adaptiveState.stageWallMs = 0;
-    };
-
-    const resetBenchmarkFromCurrent = () => {
-      resetStage();
-      adaptiveState.bestConcurrency =
-        adaptiveState.current;
-      adaptiveState.bestThroughput = 0;
-      adaptiveState.underperformingLevels = 0;
-      adaptiveState.tuned = false;
-    };
-
-    const evaluateStage = () => {
-      if (
-        adaptiveState.tuned ||
-        adaptiveState.stageSuccesses <
-          ADAPTIVE.growAfterSuccesses ||
-        adaptiveState.stageRequests <= 0 ||
-        adaptiveState.stageWallMs <= 0
-      ) {
-        return {
-          evaluated: false,
-          action: '',
-          stageThroughput: null
-        };
-      }
-
-      const stageThroughput = Number(
-        (
-          adaptiveState.stageRequests /
-          (adaptiveState.stageWallMs / 1000)
-        ).toFixed(2)
-      );
-
-      const currentLevel = adaptiveState.current;
-      let action = '';
-
-      if (adaptiveState.bestThroughput === 0) {
-        adaptiveState.bestThroughput = stageThroughput;
-        adaptiveState.bestConcurrency = currentLevel;
-        adaptiveState.underperformingLevels = 0;
-        action = 'baseline';
-      } else {
-        const required =
-          adaptiveState.bestThroughput *
-          (1 + ADAPTIVE.minThroughputGainRatio);
-
-        if (stageThroughput >= required) {
-          adaptiveState.bestThroughput = stageThroughput;
-          adaptiveState.bestConcurrency = currentLevel;
-          adaptiveState.underperformingLevels = 0;
-          action = 'new-best';
-        } else {
-          adaptiveState.underperformingLevels++;
-
-          const shouldLock =
-            adaptiveState.underperformingLevels >=
-              ADAPTIVE.underperformingLevelsBeforeLock ||
-            currentLevel >= ADAPTIVE.max;
-
-          if (shouldLock) {
-            adaptiveState.current =
-              adaptiveState.bestConcurrency;
-            adaptiveState.tuned = true;
-            action = 'lock-best';
-            resetStage();
-
-            return {
-              evaluated: true,
-              action,
-              stageThroughput
-            };
-          }
-
-          action = 'probe-next';
-        }
-      }
-
-      if (adaptiveState.current < ADAPTIVE.max) {
-        adaptiveState.current = Math.min(
-          ADAPTIVE.max,
-          adaptiveState.current + ADAPTIVE.step
-        );
-      } else {
-        adaptiveState.tuned = true;
-        action = action || 'lock-max';
-      }
-
-      resetStage();
-
-      return {
-        evaluated: true,
-        action,
-        stageThroughput
-      };
-    };
-
     __tm.phase('Публикация товаров',tasks.length);
     while (cursor < tasks.length) {
       wave++;
@@ -738,14 +584,12 @@
         cursor,
         cursor + concurrency
       );
-      const fullWave =
-        batch.length === configuredConcurrency;
       const waveStartedAt = performance.now();
 
       const results = await Promise.all(
         batch.map(async task => ({
           task,
-          result: await publishTask(task)
+          result: await publishTask(task, configuredConcurrency)
         }))
       );
 
@@ -800,32 +644,10 @@
       );
 
       const before = adaptiveState.current;
-      let tuning = {
-        evaluated: false,
-        action: '',
-        stageThroughput: null
-      };
-
-      if (transientFailures > 0) {
-        adaptiveState.current = Math.max(
-          ADAPTIVE.min,
-          Math.floor(adaptiveState.current / 2)
-        );
-        resetBenchmarkFromCurrent();
-        tuning.action = 'backoff-transient';
-      } else if (waveFailures === 0) {
-        if (!adaptiveState.tuned && fullWave) {
-          adaptiveState.stageRequests +=
-            results.length;
-          adaptiveState.stageSuccesses +=
-            waveSuccesses;
-          adaptiveState.stageWallMs += wallMs;
-          tuning = evaluateStage();
-        }
-      } else {
-        resetStage();
-        tuning.action = 'hold-on-error';
-      }
+      const tuning = window.__tmStrapiApi.tune(adaptiveState, {
+        concurrency: batch.length, requests: results.length, success: waveSuccesses,
+        failed: waveFailures, transientFailed: transientFailures, wallMs
+      }, ADAPTIVE);
 
       adaptiveState.waves.push({
         group: batch[0]?.groupNumber ?? null,

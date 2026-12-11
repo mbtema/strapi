@@ -264,11 +264,6 @@
       if (!condition) throw Error(reason);
     }
 
-    function token() {
-      const value = window.__tmStrapiAuth?.getToken() || '';
-      ensure(value, 'Нет Admin jwtToken');
-      return value;
-    }
 
     function stopCheck() {
       ensure(bulk || window.categoryRelationsStop !== true, 'Остановлено пользователем');
@@ -290,45 +285,11 @@
       '?locale=' + locale + '&status=' + status;
 
     async function request(method, path, payload, allow404 = false) {
-      const attempts = method === 'GET' ? 3 : 1;
-      for (let attempt = 1; attempt <= attempts; attempt++) {
-        report.counters[method]++;
-        let response, body;
-        try {
-          response = await fetch(path, {
-            method,
-            credentials: 'include',
-            cache: 'no-store',
-            headers: {
-              Authorization: 'Bearer ' + token(),
-              Accept: 'application/json',
-              ...(payload === undefined ? {} : { 'Content-Type': 'application/json' })
-            },
-            ...(payload === undefined ? {} : { body: JSON.stringify(payload) })
-          });
-          body = await response.text();
-        } catch (error) {
-          if (method !== 'GET' || attempt === attempts)
-            throw Error(method + ' network ' + path + ': ' + error.message);
-          report.counters.retries++;
-          await new Promise(resolve => setTimeout(resolve, attempt * 450));
-          continue;
-        }
-
-        if (response.status === 404 && allow404) return null;
-        let data;
-        try { data = body ? JSON.parse(body) : null; }
-        catch { throw Error('Некорректный JSON: ' + method + ' ' + path); }
-        if (response.ok) return data;
-        if (method === 'GET' && attempt < attempts &&
-            [408, 429, 500, 502, 503, 504].includes(response.status)) {
-          report.counters.retries++;
-          await new Promise(resolve => setTimeout(resolve, attempt * 600));
-          continue;
-        }
-        throw Error(method + ' HTTP ' + response.status + ' ' + path + ': ' +
-          (data?.error?.message || body.slice(0, 180)));
-      }
+      return window.__tmStrapiApi.request(path, {method, ...(payload === undefined ? {} : {body: JSON.stringify(payload)})}, {
+        allow404,
+        onAttempt: () => report.counters[method]++,
+        onRetry: () => report.counters.retries++
+      });
     }
 
     async function detail(uid, id, locale = 'kk', status = 'draft', optional = false) {
@@ -350,11 +311,10 @@
         const result = [];
         const unique = new Map();
         let total = null, pageCount = null;
-        for (let page = 1; page <= 10000; page++) {
-          const params = new URLSearchParams({
-            locale, status, page: String(page), pageSize: String(pageSize)
-          });
-          const data = await request('GET', base + '?' + params);
+        for await (const {data, page} of window.__tmStrapiApi.pages(page => {
+          const params = new URLSearchParams({locale, status, page: String(page), pageSize: String(pageSize)});
+          return request('GET', base + '?' + params);
+        }, {pageSize, allowMissingPage: true})) {
           const pagination = data?.pagination;
           ensure(Array.isArray(data?.results) &&
             (pagination?.page == null || Number(pagination.page) === page) &&
@@ -377,8 +337,6 @@
               new RelationAnomaly('Дубль связи: ' + locale + '/' + status + '/' + field + '/' + item.documentId + ' (id=' + item.id + ')'));
             result.push({ documentId: item.documentId, id: item.id, locale });
           }
-          if (page >= pageCount) break;
-          ensure(data.results.length > 0, 'Пустая промежуточная страница ' + field);
         }
         ensure(result.length === total, 'Неполный набор связей ' + field + '/' + id);
         if (uid === UID && ['parent', 'brand'].includes(field) && result.length > 1)
@@ -970,109 +928,24 @@
   }
 
   async function scanCategories(render, report) {
-    const CATEGORY_LIMIT = 5;
-    const MIN_GET = 2, MAX_GET = 4;
-    let components, failure = null, active = 0, limit = MAX_GET, stable = 0, cooldown = 0, timer = null;
-    const queue = [];
+    const CATEGORY_LIMIT = window.__tmStrapiApi.policy.max;
+    let components, failure = null;
     const started = Date.now();
-    report.performance = { initialLimit: limit, currentLimit: limit, peakLimit: limit, peakActive: 0, retries: 0, reductions: 0, increases: 0, elapsedMs: 0 };
+    report.performance = {...window.__tmStrapiApi.stats(), retries: 0, elapsedMs: 0};
     function guard() {
       if (failure) throw failure;
       if (window.categoryRelationsStop === true) throw Error('Остановлено пользователем');
     }
-    function token() {
-      const value = window.__tmStrapiAuth?.getToken() || '';
-      ensure(value, 'Нет Admin jwtToken');
-      return value;
-    }
-
-    function pump() {
-      if (failure || window.categoryRelationsStop === true) {
-        if (timer !== null) { clearTimeout(timer); timer = null; }
-        const error = failure || Error('Остановлено пользователем');
-        while (queue.length) queue.shift().reject(error);
-        return;
-      }
-      if (!queue.length) return;
-      if (Date.now() < cooldown) {
-        if (timer === null) timer = setTimeout(() => { timer = null; pump(); }, Math.max(1, cooldown - Date.now()));
-        return;
-      }
-      while (active < limit && queue.length) {
-        active++;
-        report.performance.peakActive = Math.max(report.performance.peakActive, active);
-        queue.shift().resolve();
-      }
-    }
-
-    function acquire() {
-      guard();
-      return new Promise((resolve, reject) => {
-        queue.push({ resolve, reject });
-        pump();
-      });
-    }
-
-    function changeLimit(next) {
-      if (next === limit) return;
-      report.performance[next < limit ? 'reductions' : 'increases']++;
-      limit = next;
-      report.performance.currentLimit = limit;
-      report.performance.peakLimit = Math.max(report.performance.peakLimit, limit);
-    }
-
-    function reduce(delay) {
-      stable = 0;
-      changeLimit(Math.max(MIN_GET, Math.floor(limit / 2)));
-      cooldown = Math.max(cooldown, Date.now() + delay);
-    }
-
-    function success() {
-      if (Date.now() < cooldown || limit === MAX_GET) return;
-      if (++stable >= 20) {
-        changeLimit(Math.min(MAX_GET, limit + 2));
-        stable = 0;
-      }
-    }
-
     async function get(path, optional = false) {
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        await acquire();
-        let retry = false;
-        try {
-          guard();
-          report.requests++;
-          let response;
-          try {
-            response = await fetch(path, {
-              method: 'GET', cache: 'no-store', credentials: 'include',
-              headers: { Authorization: 'Bearer ' + token(), Accept: 'application/json' }
-            });
-          } catch (error) {
-            if (attempt === 3) throw error;
-            reduce(attempt * 600);
-            retry = true;
-          }
-          if (response) {
-            if (optional && response.status === 404) { success(); return null; }
-            if (response.ok) {
-              const data = await response.json();
-              success();
-              return data;
-            }
-            if (attempt < 3 && [408, 429, 500, 502, 503, 504].includes(response.status)) {
-              reduce(attempt * 600);
-              retry = true;
-            } else throw Error('HTTP ' + response.status + ': ' + path);
-          }
-        } finally {
-          active--;
-          pump();
+      return window.__tmStrapiApi.get(path, {
+        guard, allow404: optional,
+        onAttempt: () => report.requests++,
+        onRetry: () => report.performance.retries++,
+        onWave: () => {
+          const retries = report.performance.retries;
+          Object.assign(report.performance, window.__tmStrapiApi.stats(), {retries});
         }
-        ensure(retry, 'Не удалось выполнить GET: ' + path);
-        report.performance.retries++;
-        guard();
-      }
+      });
     }
 
     async function settled(promises) {
@@ -1084,18 +957,16 @@
 
     function fail(error) {
       failure ||= error;
-      pump();
       return failure;
     }
 
     async function readPages(path, params, validate, expectedCount = null, onPage = () => {}, pageSize = PAGE_SIZE, previousTotal = null) {
       const rows = [], seen = new Set();
       let total = null, pageCount = null;
-      for (let page = 1; page <= 10000; page++) {
-        const qs = new URLSearchParams({
-          ...params, page: String(page), pageSize: String(pageSize)
-        });
-        const data = await get(path + '?' + qs);
+      for await (const {data, page} of window.__tmStrapiApi.pages(page => {
+        const qs = new URLSearchParams({...params, page: String(page), pageSize: String(pageSize)});
+        return get(path + '?' + qs);
+      }, {pageSize, guard, allowMissingPage: true})) {
         const p = data?.pagination;
         ensure(Array.isArray(data?.results) &&
           Number.isSafeInteger(p?.total) && p.total >= 0 &&
@@ -1116,8 +987,6 @@
           rows.push(id);
         }
         onPage(rows.length, total);
-        if (page >= pageCount) break;
-        ensure(data.results.length > 0 && page < 10000, 'Неполная пагинация: ' + path);
       }
       ensure(rows.length === total && (expectedCount === null || expectedCount === total),
         'Неполный набор данных: ' + path);
@@ -1260,7 +1129,7 @@
       return report;
     } finally {
       report.performance.elapsedMs = Date.now() - started;
-      if (timer !== null) clearTimeout(timer);
+
     }
   }
 
