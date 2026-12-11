@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         strapi-extensions
-// @version      1.9.0
+// @version      1.9.1
 // @description  Загружает и обновляет рабочие Strapi extensions из GitHub manifests
 // @match        https://strapi.monamie.kz/admin
 // @match        https://strapi.monamie.kz/admin/*
-// @updateURL    https://raw.githubusercontent.com/mbtema/strapi/main/extension/extension.js
-// @downloadURL  https://raw.githubusercontent.com/mbtema/strapi/main/extension/extension.js
+// @updateURL    https://raw.githubusercontent.com/mbtema/strapi/main/extension/core/extension.js
+// @downloadURL  https://raw.githubusercontent.com/mbtema/strapi/main/extension/core/extension.js
 // @run-at       document-start
 // @connect      raw.githubusercontent.com
 // @connect      api.github.com
@@ -499,7 +499,7 @@
     const snapshot = await getSnapshot(commit);
     const manifest = await loadManifest(snapshot);
     const signature = getSignature(manifest);
-    const loader = force ? checkLoaderVersion(await snapshotText(snapshot, 'extension.js')) : null;
+    const loader = force ? checkLoaderVersion(await snapshotText(snapshot, 'core/extension.js')) : null;
 
     const cachedExtensions = Array.isArray(currentCache?.extensions) ? currentCache.extensions : [];
     const cachedById = new Map(
