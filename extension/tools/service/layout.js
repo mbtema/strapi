@@ -1,6 +1,6 @@
 (async () => {
   'use strict';
-  const designSystem = window.__tmStrapiDesignSystem;
+  const designSystem = window.__tm.design;
   if (!designSystem?.createToolProgress) throw Error('Обновите расширения через forceUpdate()');
   const __tm = designSystem.createToolProgress('service/layout.js');
   try {
@@ -47,14 +47,14 @@
     }
   }
 
-  const adminToken = window.__tmStrapiApi?.getToken() || '';
+  const adminToken = window.__tm?.api?.getToken() || '';
 
   if (!adminToken) {
     throw new Error('[layout] Не найден jwtToken в Cookie');
   }
 
   async function getConfiguration(label) {
-    const response = await window.__tmStrapiApi.fetch(CONFIG_URL);
+    const response = await window.__tm.api.fetch(CONFIG_URL);
 
     if (!response.ok) {
       const body = await response.text().catch(() => '');
@@ -81,7 +81,7 @@
   }
 
   async function putConfiguration(payload) {
-    const response = await window.__tmStrapiApi.fetch(CONFIG_URL, {
+    const response = await window.__tm.api.fetch(CONFIG_URL, {
       method: 'PUT',
       body: JSON.stringify(payload)
     });

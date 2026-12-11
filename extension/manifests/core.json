@@ -4,19 +4,19 @@
     {
       "id": "api",
       "path": "core/api.js",
-      "version": "2.0.0",
+      "version": "3.0.0",
       "enabled": true
     },
     {
       "id": "bitrix",
       "path": "core/bitrix.js",
-      "version": "1.1.0",
+      "version": "2.0.0",
       "enabled": true
     },
     {
       "id": "design",
       "path": "core/design.js",
-      "version": "1.10.2",
+      "version": "2.0.0",
       "enabled": true
     }
   ]

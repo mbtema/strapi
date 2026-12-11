@@ -1,6 +1,6 @@
 (async () => {
   'use strict';
-  const designSystem = window.__tmStrapiDesignSystem;
+  const designSystem = window.__tm.design;
   if (!designSystem?.createToolProgress) throw Error('Обновите расширения через forceUpdate()');
   const __tm = designSystem.createToolProgress('extractor/categoryTreeProducts.js');
   try {
@@ -21,7 +21,7 @@
     throw new Error('Открой карточку корневой категории');
   }
 
-  const adminToken = window.__tmStrapiApi?.getToken() || '';
+  const adminToken = window.__tm?.api?.getToken() || '';
   if (!adminToken) {
     throw new Error('Не найден jwtToken в Cookie');
   }
@@ -41,7 +41,7 @@
     null;
 
   async function getJson(url, label) {
-    const response = await window.__tmStrapiApi.fetch(url);
+    const response = await window.__tm.api.fetch(url);
 
     if (!response.ok) {
       const body = await response.text().catch(() => '');
@@ -55,7 +55,7 @@
 
   async function getAllRelation(categoryDocumentId, field) {
     const all = [];
-    for await (const page of window.__tmStrapiApi.pages(async (page, pageSize) => {
+    for await (const page of window.__tm.api.pages(async (page, pageSize) => {
       const params = new URLSearchParams({locale: LOCALE, page: String(page), pageSize: String(pageSize)});
       const json = await getJson(`/content-manager/relations/${CATEGORY_UID}/${encodeURIComponent(categoryDocumentId)}/${field}?${params}`,
         `${categoryDocumentId} relation ${field} page ${page}`);

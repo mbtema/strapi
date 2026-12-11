@@ -18,7 +18,7 @@
     const OPTIONS_ATTR = 'data-tm-ds-compact-options';
     const LIST_PATH = /^\/admin\/content-manager\/collection-types\/[^/]+\/?$/;
     const LOCALE_SELECTOR = '[role="combobox"][aria-label="Select a locale"], [role="combobox"][aria-label="Select locale"]';
-    const ds = window.__tmStrapiDesignSystem;
+    const ds = window.__tm.design;
 
     if (!ds) {
         console.warn('[record-list-toolbar] Design System недоступен');

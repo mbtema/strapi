@@ -19,7 +19,7 @@
   function request() {
     if (authorized()) return Promise.resolve(true);
     if (pending) return pending;
-    if (!window.__tmStrapiDesignSystem || !window.crypto?.subtle ||
+    if (!window.__tm.design || !window.crypto?.subtle ||
         document.querySelector('[data-tm-tool-dialog][open]')) {
       console.warn('[Launcher Auth] Авторизация недоступна');
       return Promise.resolve(false);

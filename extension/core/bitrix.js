@@ -1,6 +1,7 @@
 (() => {
   'use strict';
-  if (window.__tmBitrix) return;
+  const tm = window.__tm ??= {};
+  if (tm.bitrix) return;
   function parseProductUrl(value) {
     let url;
     try { url = new URL(String(value).trim()); } catch { throw new Error('Вставьте полный URL карточки Bitrix Admin'); }
@@ -41,5 +42,5 @@
     if(!binary.length||binary.length>20*1024*1024)throw Error('Некорректный размер Bitrix Media');
     return new Blob([Uint8Array.from(binary,x=>x.charCodeAt(0))],{type:mime});
   }
-  window.__tmBitrix = Object.freeze({ parseProductUrl, readProductCard, readProductImage });
+  tm.bitrix = Object.freeze({ parseProductUrl, readProductCard, readProductImage });
 })();

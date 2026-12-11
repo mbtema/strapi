@@ -21,7 +21,7 @@
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   function adminToken() {
-    const token = window.__tmStrapiApi?.getToken() || '';
+    const token = window.__tm?.api?.getToken() || '';
     if (!token) throw new Error('Не найден Admin JWT');
     return token;
   }
@@ -82,7 +82,7 @@
     adminToken();
 
     async function request(url, method = 'GET', body) {
-      return window.__tmStrapiApi.request(url, {method, ...(body === undefined ? {} : {body: JSON.stringify(body)})}, {writeLimit: 4});
+      return window.__tm.api.request(url, {method, ...(body === undefined ? {} : {body: JSON.stringify(body)})}, {writeLimit: 4});
     }
 
     const relationBase = '/content-manager/relations/' + BRAND_UID + '/' +
@@ -112,7 +112,7 @@
 
     console.log('[brandProductsDeactivate] Brand:', brandDocumentId);
     const items = [];
-    for await (const page of window.__tmStrapiApi.pages(async page => {
+    for await (const page of window.__tm.api.pages(async page => {
       const result = await relationPage(page);
       return {results: result.items, pagination: {page, total: result.total, pageCount: result.pageCount}};
     }, {pageSize: PAGE_SIZE, parallel: true, key: row => row.documentId,

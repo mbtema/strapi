@@ -10,7 +10,7 @@
     {
       "id": "authenticator",
       "path": "features/authenticator.js",
-      "version": "1.0.2",
+      "version": "2.0.0",
       "enabled": true
     },
     {
@@ -22,7 +22,7 @@
     {
       "id": "barcodeExtractor",
       "path": "features/barcodeExtractor.js",
-      "version": "2.0.0",
+      "version": "3.0.0",
       "enabled": true
     }
   ]

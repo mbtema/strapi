@@ -333,7 +333,7 @@
     async function fetchCurrentPageMap(context) {
         const url = `/content-manager/collection-types/${context.uid}?${context.params.toString()}`;
         try {
-            const json = await window.__tmStrapiApi.get(url, {attempts: 2});
+            const json = await window.__tm.api.get(url, {attempts: 2});
             const map = new Map();
             for (const item of getRows(json)) {
                 if (item?.id == null || !item?.documentId) continue;

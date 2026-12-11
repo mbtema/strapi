@@ -1,6 +1,6 @@
 (async () => {
   'use strict';
-  const designSystem = window.__tmStrapiDesignSystem;
+  const designSystem = window.__tm.design;
   if (!designSystem?.createToolProgress) throw Error('Обновите расширения через forceUpdate()');
   const __tm = designSystem.createToolProgress('service/styles.js');
   try {

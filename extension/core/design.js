@@ -1,9 +1,9 @@
 (function () {
     'use strict';
 
-    const KEY = '__tmStrapiDesignSystem';
+    const tm = window.__tm ??= {};
     const STYLE_ID = 'tm-design-system-style';
-    if (window[KEY]) return;
+    if (tm.design) return;
 
     /*
      * Copyright (c) 2015-present Strapi Solutions SAS
@@ -933,7 +933,7 @@
     `;
     if (!document.getElementById(STYLE_ID)) (document.head || root).appendChild(style);
 
-    window[KEY] = { syncTheme, setColorSwatch, createToolStatus, createToolProgress, formatToolProgress, createIcon, createSearch, showToast };
+    tm.design = { syncTheme, setColorSwatch, createToolStatus, createToolProgress, formatToolProgress, createIcon, createSearch, showToast };
     new MutationObserver(syncTheme).observe(root, {
         attributes: true, attributeFilter: ['class', 'style']
     });

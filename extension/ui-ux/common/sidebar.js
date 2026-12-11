@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    const designSystem = window.__tmStrapiDesignSystem;
+    const designSystem = window.__tm.design;
     if (typeof designSystem?.createIcon !== 'function' || typeof designSystem?.createSearch !== 'function') {
         console.warn('[sidebar] Design System icon component not available');
         return;

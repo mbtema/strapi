@@ -14,7 +14,7 @@
     }
 
     async function get(url) {
-        return window.__tmStrapiApi.get(url);
+        return window.__tm.api.get(url);
     }
 
     async function run() {
@@ -46,7 +46,7 @@
             await navigator.clipboard.writeText(barcode);
             console.info('[barcodeExtractor] Штрихкод скопирован');
             try {
-                if (!window.__tmStrapiDesignSystem?.showToast('Штрихкод скопирован: ' + barcode)) {
+                if (!window.__tm?.design?.showToast('Штрихкод скопирован: ' + barcode)) {
                     console.warn('[barcodeExtractor] Уведомление недоступно');
                 }
             } catch (error) {

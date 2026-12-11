@@ -3,7 +3,7 @@
 
   const LOCALE = 'ru';
   const PAGE_SIZE = 100;
-  const CONCURRENCY = window.__tmStrapiApi.policy.max;
+  const CONCURRENCY = window.__tm.api.policy.max;
   const FILE_NAME = 'brand-active-products.csv';
 
   try {
@@ -17,14 +17,14 @@
       throw new Error('Откройте конкретную запись Brand');
     }
 
-    const token = window.__tmStrapiApi?.getToken() || '';
+    const token = window.__tm?.api?.getToken() || '';
 
     if (typeof token !== 'string' || !token) {
       throw new Error('Не найден Admin JWT');
     }
 
     async function get(path) {
-      return window.__tmStrapiApi.get(path);
+      return window.__tm.api.get(path);
     }
 
     const relationBase =
@@ -58,7 +58,7 @@
     console.log('[brandActiveProducts] Чтение relation products...');
 
     const relations = [];
-    for await (const page of window.__tmStrapiApi.pages(relationPage, {pageSize: PAGE_SIZE, parallel: true, key: row => row.documentId})) {
+    for await (const page of window.__tm.api.pages(relationPage, {pageSize: PAGE_SIZE, parallel: true, key: row => row.documentId})) {
       relations.push(...page.rows);
       console.log('[brandActiveProducts] Relation: ' + relations.length + '/' + page.total);
     }

@@ -1,6 +1,6 @@
 (async () => {
   'use strict';
-  const designSystem = window.__tmStrapiDesignSystem;
+  const designSystem = window.__tm.design;
   if (!designSystem?.createToolProgress) throw Error('Обновите расширения через forceUpdate()');
   const __tm = designSystem.createToolProgress('catalog/groupMirror.js');
   try {
@@ -210,7 +210,7 @@
     'verifyStatus'
   ];
 
-  const adminToken = window.__tmStrapiApi?.getToken() || '';
+  const adminToken = window.__tm?.api?.getToken() || '';
 
   if (!adminToken) {
     throw new Error(
@@ -255,7 +255,7 @@
     task.targetCategories.map(category => category.documentId);
 
   async function getJson(url, label) {
-    try { return await window.__tmStrapiApi.get(url); }
+    try { return await window.__tm.api.get(url); }
     catch (error) { throw Error(label + ': ' + error.message); }
   }
 
@@ -295,7 +295,7 @@
 
   async function getCategoryProducts(category, phase) {
     const products = new Map();
-    for await (const page of window.__tmStrapiApi.pages(async (page, pageSize) => {
+    for await (const page of window.__tm.api.pages(async (page, pageSize) => {
       const params = new URLSearchParams({locale: LOCALE, page: String(page), pageSize: String(pageSize)});
       const json = await getJson('/content-manager/relations/' + CATEGORY_UID + '/' +
         encodeURIComponent(category.documentId) + '/product?' + params,
@@ -518,7 +518,7 @@
     let response;
 
     try {
-      response = await window.__tmStrapiApi.fetch(url, {method: 'POST', body: JSON.stringify(payload)}, {writeLimit});
+      response = await window.__tm.api.fetch(url, {method: 'POST', body: JSON.stringify(payload)}, {writeLimit});
     } catch (error) {
       return {
         ok: false,
@@ -644,7 +644,7 @@
       );
 
       const before = adaptiveState.current;
-      const tuning = window.__tmStrapiApi.tune(adaptiveState, {
+      const tuning = window.__tm.api.tune(adaptiveState, {
         concurrency: batch.length, requests: results.length, success: waveSuccesses,
         failed: waveFailures, transientFailed: transientFailures, wallMs
       }, ADAPTIVE);

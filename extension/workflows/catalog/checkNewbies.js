@@ -2,13 +2,13 @@
   'use strict';
   const UID = 'api::product.product', ATTR = 'api::attribute.attribute';
   const BASE = '/content-manager/collection-types/', LOCALE = 'ru';
-  const SIZE = 100, CONCURRENCY = window.__tmStrapiApi.policy.max, PAUSE = 350;
+  const SIZE = 100, CONCURRENCY = window.__tm.api.policy.max, PAUSE = 350;
   const KEY = 'tmCheckNewbiesPendingV1', LOCK = '__tmCheckNewbiesRunning', TAG = '[checkNewbies]';
   const TEXT = ['name1'];
   const MEDIA = ['detail_picture'];
   const REL = ['attributes', 'brand', 'categories'];
   const SCALAR = ['name', 'newFrom1C', ...TEXT, ...MEDIA];
-  const ds = window.__tmStrapiDesignSystem, token = window.__tmStrapiApi?.getToken();
+  const ds = window.__tm.design, token = window.__tm?.api?.getToken();
   if (window[LOCK]) throw Error('Проверка уже запущена');
   if (!ds?.createToolStatus) throw Error('Выполните forceUpdate()');
   if (!token) throw Error('Нет авторизации Strapi');
@@ -29,7 +29,7 @@
   const path = (uid, id) => BASE + uid + '/' + encodeURIComponent(id);
   const unwrap = v => v && typeof v === 'object' && own(v, 'data') ? v.data : v;
   async function request(p, method = 'GET', body) {
-    return window.__tmStrapiApi.request(p, {method, ...(body === undefined ? {} : {body: JSON.stringify(body)})},
+    return window.__tm.api.request(p, {method, ...(body === undefined ? {} : {body: JSON.stringify(body)})},
       {onAttempt: () => report.requests++});
   }
   async function read(uid, id, status = 'draft') {
@@ -67,7 +67,7 @@
     async function collect(size, retry) {
       const rows = [], seen = new Map();
       let total = null, pages = 1;
-      for await (const {data, page} of window.__tmStrapiApi.pages(page => request(url('/content-manager/relations/' + UID + '/' + encodeURIComponent(id) + '/' + field,
+      for await (const {data, page} of window.__tm.api.pages(page => request(url('/content-manager/relations/' + UID + '/' + encodeURIComponent(id) + '/' + field,
         {locale: LOCALE, status: 'draft', page, pageSize: size})), {pageSize: size})) {
         const p = pagination(data, page, size);
         if (total === null) {
@@ -167,7 +167,7 @@
   async function scan() {
     const seen = new Set(), output = [];
     let pages = 1, prev = 0;
-    for await (const {data, page} of window.__tmStrapiApi.pages(page => {
+    for await (const {data, page} of window.__tm.api.pages(page => {
       guard();
       const q = { locale: LOCALE, status: 'draft', page, pageSize: SIZE, sort: 'id:ASC' };
       for (const k of MEDIA) q['populate[' + k + '][fields][0]'] = 'id';

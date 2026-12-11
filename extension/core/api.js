@@ -1,7 +1,8 @@
 (() => {
   'use strict';
 
-  if (window.__tmStrapiApi) return;
+  const tm = window.__tm ??= {};
+  if (tm.api) return;
 
   const policy = Object.freeze({min: 1, start: 4, max: 40, step: 2, growAfterSuccesses: 20, minThroughputGainRatio: .03, underperformingLevelsBeforeLock: 2});
   function sleep(ms, signal) {
@@ -288,7 +289,7 @@
   }
   const write = (method, path, body, options = {}) => json(path, {method, ...(body === undefined ? {} :
     {body: body instanceof FormData ? body : JSON.stringify(body)})}, options);
-  window.__tmStrapiApi = Object.freeze({getToken, fetch: request, request: json, get: (path, options) => json(path, {}, options),
+  tm.api = Object.freeze({getToken, fetch: request, request: json, get: (path, options) => json(path, {}, options),
     put: (path, body, options) => write('PUT', path, body, options),
     post: (path, body, options) => write('POST', path, body, options),
     getAll, pages, pageInfo, stats, createTuning, tune, policy});

@@ -52,12 +52,12 @@
 
     function clear(button) {
         button.removeAttribute(MARK);
-        window.__tmStrapiDesignSystem?.setColorSwatch(button, [], true);
+        window.__tm?.design?.setColorSwatch(button, [], true);
         tracked.delete(button);
     }
 
     function paint(button, colors, key) {
-        if (!window.__tmStrapiDesignSystem?.setColorSwatch(button, colors, true)) {
+        if (!window.__tm?.design?.setColorSwatch(button, colors, true)) {
             clear(button);
             return;
         }
@@ -70,7 +70,7 @@
         if (entry.locale) params.set('locale', entry.locale);
         const query = params.toString();
 
-        const response = await window.__tmStrapiApi.fetch(
+        const response = await window.__tm.api.fetch(
             '/content-manager/collection-types/' + TARGET + '/' +
             encodeURIComponent(entry.documentId) + (query ? '?' + query : ''),
             { signal: controller.signal }

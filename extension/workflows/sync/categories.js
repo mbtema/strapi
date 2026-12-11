@@ -73,7 +73,7 @@
     console.warn(TAG, 'Уже выполняется');
     return;
   }
-  const designSystem = window.__tmStrapiDesignSystem;
+  const designSystem = window.__tm.design;
   if (!designSystem?.createToolStatus || !designSystem?.formatToolProgress) throw Error('Обновите расширения через forceUpdate()');
   window[RUN_KEY] = true;
   delete window.categoryRelationsStop;
@@ -285,7 +285,7 @@
       '?locale=' + locale + '&status=' + status;
 
     async function request(method, path, payload, allow404 = false) {
-      return window.__tmStrapiApi.request(path, {method, ...(payload === undefined ? {} : {body: JSON.stringify(payload)})}, {
+      return window.__tm.api.request(path, {method, ...(payload === undefined ? {} : {body: JSON.stringify(payload)})}, {
         allow404,
         onAttempt: () => report.counters[method]++,
         onRetry: () => report.counters.retries++
@@ -311,7 +311,7 @@
         const result = [];
         const unique = new Map();
         let total = null, pageCount = null;
-        for await (const {data, page} of window.__tmStrapiApi.pages(page => {
+        for await (const {data, page} of window.__tm.api.pages(page => {
           const params = new URLSearchParams({locale, status, page: String(page), pageSize: String(pageSize)});
           return request('GET', base + '?' + params);
         }, {pageSize, allowMissingPage: true})) {
@@ -928,22 +928,22 @@
   }
 
   async function scanCategories(render, report) {
-    const CATEGORY_LIMIT = window.__tmStrapiApi.policy.max;
+    const CATEGORY_LIMIT = window.__tm.api.policy.max;
     let components, failure = null;
     const started = Date.now();
-    report.performance = {...window.__tmStrapiApi.stats(), retries: 0, elapsedMs: 0};
+    report.performance = {...window.__tm.api.stats(), retries: 0, elapsedMs: 0};
     function guard() {
       if (failure) throw failure;
       if (window.categoryRelationsStop === true) throw Error('Остановлено пользователем');
     }
     async function get(path, optional = false) {
-      return window.__tmStrapiApi.get(path, {
+      return window.__tm.api.get(path, {
         guard, allow404: optional,
         onAttempt: () => report.requests++,
         onRetry: () => report.performance.retries++,
         onWave: () => {
           const retries = report.performance.retries;
-          Object.assign(report.performance, window.__tmStrapiApi.stats(), {retries});
+          Object.assign(report.performance, window.__tm.api.stats(), {retries});
         }
       });
     }
@@ -963,7 +963,7 @@
     async function readPages(path, params, validate, expectedCount = null, onPage = () => {}, pageSize = PAGE_SIZE, previousTotal = null) {
       const rows = [], seen = new Set();
       let total = null, pageCount = null;
-      for await (const {data, page} of window.__tmStrapiApi.pages(page => {
+      for await (const {data, page} of window.__tm.api.pages(page => {
         const qs = new URLSearchParams({...params, page: String(page), pageSize: String(pageSize)});
         return get(path + '?' + qs);
       }, {pageSize, guard, allowMissingPage: true})) {

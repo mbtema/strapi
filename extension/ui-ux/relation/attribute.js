@@ -411,7 +411,7 @@
         const node = el('span');
         node.setAttribute('data-tm-relation-attribute-shade', '');
         node.setAttribute('aria-hidden', 'true');
-        return window.__tmStrapiDesignSystem?.setColorSwatch(node, colors) ? node : null;
+        return window.__tm?.design?.setColorSwatch(node, colors) ? node : null;
     }
 
     function createPanel() {
@@ -685,7 +685,7 @@
         });
 
 
-        const response = await window.__tmStrapiApi.fetch(
+        const response = await window.__tm.api.fetch(
             `/content-manager/relations/${PRODUCT_UID}/` +
             `${encodeURIComponent(context.productDocumentId)}/attributes?${params}`,
             { method: 'GET', credentials: 'include', signal }
@@ -716,7 +716,7 @@
         params.append('populate[shade][fields][0]', 'name');
 
 
-        const response = await window.__tmStrapiApi.fetch(
+        const response = await window.__tm.api.fetch(
             '/content-manager/collection-types/' + ATTRIBUTE_UID + '?' + params,
             { method: 'GET', credentials: 'include', signal }
         );
@@ -775,7 +775,7 @@
         const expected = new Set(ids);
 
         try {
-            const response = await window.__tmStrapiApi.fetch('/content-manager/collection-types/' + SHADE_UID + '?' + params, options);
+            const response = await window.__tm.api.fetch('/content-manager/collection-types/' + SHADE_UID + '?' + params, options);
             if (!response.ok) throw new Error('Shade API: ' + response.status);
             const data = await response.json();
             if (!Array.isArray(data?.results) ||
@@ -794,10 +794,10 @@
 
         const missing = ids.filter(id => !colors.has(id));
         const query = new URLSearchParams({ locale });
-        for (let offset = 0; offset < missing.length && !signal.aborted; offset += window.__tmStrapiApi.policy.max) {
-            await Promise.all(missing.slice(offset, offset + window.__tmStrapiApi.policy.max).map(async id => {
+        for (let offset = 0; offset < missing.length && !signal.aborted; offset += window.__tm.api.policy.max) {
+            await Promise.all(missing.slice(offset, offset + window.__tm.api.policy.max).map(async id => {
                 try {
-                    const response = await window.__tmStrapiApi.fetch(
+                    const response = await window.__tm.api.fetch(
                         '/content-manager/collection-types/' + SHADE_UID + '/' + encodeURIComponent(id) + '?' + query,
                         options
                     );
@@ -891,7 +891,7 @@
             }
 
             const items = [];
-            for await (const {data, page, total} of window.__tmStrapiApi.pages(
+            for await (const {data, page, total} of window.__tm.api.pages(
                 page => fetchRelations(current.context, page, signal),
                 {pageSize: API_PAGE_SIZE, key: item => item.documentId}
             )) {
@@ -1008,7 +1008,7 @@
 
         const input = document.querySelector(FIELD);
         if (!input) return;
-        window.__tmStrapiDesignSystem?.syncTheme();
+        window.__tm?.design?.syncTheme();
 
         const root = findRoot(input);
         if (!root) {

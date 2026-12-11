@@ -7,7 +7,7 @@
   const attributeUid = 'api::attribute.attribute';
   const base = '/content-manager/collection-types';
   const journal = 'tmProductLocalePilotPendingV1';
-  const token = window.__tmStrapiApi?.getToken() || '';
+  const token = window.__tm?.api?.getToken() || '';
   const pendingKey = 'tmProductLocalePendingV2';
   const runId = new Date().toISOString();
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
@@ -34,11 +34,11 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   let db, ui, stopButton, startButton, exportButton, backupButton, scan={ru:0,kk:0,ruTotal:0,kkTotal:0}, phase='Config', syncStart=0;
-  const adaptive = window.__tmStrapiApi.policy;
+  const adaptive = window.__tm.api.policy;
   let lane='list', active=0;
   const tuning = {list: null, detail: null};
   const currentTuning=()=>{
-    const stats=window.__tmStrapiApi.stats();
+    const stats=window.__tm.api.stats();
     const current={...stats,current:stats.currentLimit};
     tuning[lane]=current;
     return current;
@@ -70,7 +70,7 @@
     ui.setProgress(processed,planned);
     ui.detail.textContent=phase==='Config готов'
       ? 'К обработке: '+total+' (создание: '+report.audit.missing+', публикация: '+report.audit.draft+')'
-      : window.__tmStrapiDesignSystem.formatToolProgress(processed,planned);
+      : window.__tm.design.formatToolProgress(processed,planned);
     if(terminal){
       const c=counts();
       if(c.errors||c.blocked||c.skipped)ui.detail.textContent+=' · Успешно: '+c.success+' · Исключено: '+(c.blocked+c.skipped)+' · Ошибки: '+c.errors;
@@ -176,7 +176,7 @@
     }
     if(method==='GET')active++;
     try {
-      const response=await window.__tmStrapiApi.fetch(path,{method,...(body===undefined?{}:{body:JSON.stringify(body)})},{
+      const response=await window.__tm.api.fetch(path,{method,...(body===undefined?{}:{body:JSON.stringify(body)})},{
         
         onAttempt:()=>{report.requests++;report.counters[method]++;},
         onRetry:()=>report.retries++,
@@ -200,7 +200,7 @@
     assert(Number.isInteger(count) && count >= 0, `Нет count ${type}/${id}/${field}`);
     const rows = []; let pages = 1;
     if (!count) return rows;
-    for await (const {data: json, page} of window.__tmStrapiApi.pages(async (page, size) => (await request(`/content-manager/relations/${type}/${id}/${field}?locale=${locale}&status=${status}&page=${page}&pageSize=${size}`)).json, {pageSize:100})) {
+    for await (const {data: json, page} of window.__tm.api.pages(async (page, size) => (await request(`/content-manager/relations/${type}/${id}/${field}?locale=${locale}&status=${status}&page=${page}&pageSize=${size}`)).json, {pageSize:100})) {
       const p = json.pagination;
       assert(Array.isArray(json.results) && p?.page === page && p.total === count && Number.isInteger(p.pageCount) && p.pageCount >= 1 && (page === 1 || pages === p.pageCount), `Пагинация ${id}/${field}`);
       pages = p.pageCount;
@@ -528,7 +528,7 @@
       }
       scan[locale]=map.size;render();
     }
-    for await (const {data, page} of window.__tmStrapiApi.pages(async page => {
+    for await (const {data, page} of window.__tm.api.pages(async page => {
       const {rows,p}=await read(page);
       return {results:rows,pagination:p};
     }, {pageSize:100,parallel:true,guard:()=>{if(stopped())throw Object.assign(new Error('Остановлено'),{stopped:true});}})) {
@@ -553,8 +553,8 @@
     return {rows,plan,summary};
   }
   try{
-    assert(window.__tmStrapiDesignSystem?.createToolStatus&&window.__tmStrapiDesignSystem?.formatToolProgress,'Design System недоступна. Выполните forceUpdate()');
-    ui=window.__tmStrapiDesignSystem.createToolStatus('locale/product.js');
+    assert(window.__tm?.design?.createToolStatus&&window.__tm?.design?.formatToolProgress,'Design System недоступна. Выполните forceUpdate()');
+    ui=window.__tm.design.createToolStatus('locale/product.js');
     ui.open();
     stopButton=ui.button('Остановить');
     startButton=ui.button('Запустить');startButton.hidden=true;

@@ -160,7 +160,7 @@
     async function readPages(size,previousTotal=null){
       let total=null,pages=null;
       const rows=[],seen=new Map();
-      for await (const {data:result,page} of window.__tmStrapiApi.pages(page=>{
+      for await (const {data:result,page} of window.__tm.api.pages(page=>{
         const query=new URLSearchParams({locale:'ru',status,page:String(page),pageSize:String(size)});
         return request('/content-manager/relations/api::product.product/'+encodeURIComponent(id)+'/categories?'+query);
       },{pageSize:size})) {
@@ -355,9 +355,9 @@
   try {
     const id=route();
     checkForm();
-    const bitrix=window.__tmBitrix, ds=window.__tmStrapiDesignSystem;
+    const bitrix=window.__tm.bitrix, ds=window.__tm.design;
     if(!bitrix?.readProductCard||!ds?.createToolStatus)throw Error('Выполните forceUpdate()');
-    const token=window.__tmStrapiApi?.getToken();
+    const token=window.__tm?.api?.getToken();
     if(!token)throw Error('Не найден Admin JWT');
     report.documentId=id;
     report.locale='ru';
@@ -403,7 +403,7 @@
     ui.phase.textContent='Read · Strapi';
     const request=async(path,options={})=>{
       const {optional,...fetchOptions}=options;
-      return window.__tmStrapiApi.request(path,fetchOptions,{allow404:optional});
+      return window.__tm.api.request(path,fetchOptions,{allow404:optional});
     };
     const guard=()=>{checkPage(id);checkForm();};
     const categories=categoryTools(request,id,report);

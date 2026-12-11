@@ -4,19 +4,19 @@
     {
       "id": "common/sidebar",
       "path": "ui-ux/common/sidebar.js",
-      "version": "2.12.0",
+      "version": "3.0.0",
       "enabled": true
     },
     {
       "id": "common/recordList",
       "path": "ui-ux/common/recordList.js",
-      "version": "2.0.0",
+      "version": "3.0.0",
       "enabled": true
     },
     {
       "id": "common/recordListToolbar",
       "path": "ui-ux/common/recordListToolbar.js",
-      "version": "1.2.2",
+      "version": "2.0.0",
       "enabled": true
     },
     {
@@ -28,13 +28,13 @@
     {
       "id": "relation/attribute",
       "path": "ui-ux/relation/attribute.js",
-      "version": "2.0.0",
+      "version": "3.0.0",
       "enabled": true
     },
     {
       "id": "relation/shade",
       "path": "ui-ux/relation/shade.js",
-      "version": "2.0.0",
+      "version": "3.0.0",
       "enabled": true
     },
     {

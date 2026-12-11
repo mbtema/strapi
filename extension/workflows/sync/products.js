@@ -85,7 +85,7 @@
   }
 
   const CONFIG_RUN_KEY = '__tmProductConfigRunning';
-  const designSystem = window.__tmStrapiDesignSystem;
+  const designSystem = window.__tm.design;
   if (window[RUN_KEY] || window[CONFIG_RUN_KEY]) return;
   if (!designSystem?.createToolStatus || !designSystem?.formatToolProgress) throw Error('Обновите расширения через forceUpdate()');
   window[RUN_KEY] = window[CONFIG_RUN_KEY] = true;
@@ -198,7 +198,7 @@
       '?locale=' + locale + '&status=' + status;
 
     async function request(method, path, payload, allow404 = false) {
-      return window.__tmStrapiApi.request(path, {method, ...(payload === undefined ? {} : {body: JSON.stringify(payload)})}, {
+      return window.__tm.api.request(path, {method, ...(payload === undefined ? {} : {body: JSON.stringify(payload)})}, {
         allow404,
         onAttempt: () => report.counters[method]++,
         onRetry: () => report.counters.retries++
@@ -227,7 +227,7 @@
         const result = [];
         const unique = new Map();
         let total = null, pageCount = null;
-        for await (const {data, page} of window.__tmStrapiApi.pages(page => {
+        for await (const {data, page} of window.__tm.api.pages(page => {
           const params = new URLSearchParams({locale, status, page: String(page), pageSize: String(pageSize)});
           return request('GET', base + '?' + params);
         }, {pageSize})) {
@@ -708,9 +708,9 @@
 
   async function scanProducts(render, report) {
     let fields = [];
-    const CONCURRENCY = window.__tmStrapiApi.policy.max;
+    const CONCURRENCY = window.__tm.api.policy.max;
     let failure = null;
-    report.performance = {...window.__tmStrapiApi.stats(), retries: 0, elapsedMs: 0};
+    report.performance = {...window.__tm.api.stats(), retries: 0, elapsedMs: 0};
     const started = Date.now();
     const listing = { ru: { loaded: 0, total: 0 }, kk: { loaded: 0, total: 0 } };
     report.relationAnomalies = [];
@@ -727,13 +727,13 @@
     }
 
     async function get(path, optional = false) {
-      return window.__tmStrapiApi.get(path, {
+      return window.__tm.api.get(path, {
         guard, allow404: optional,
         onAttempt: () => report.requests++,
         onRetry: () => report.performance.retries++,
         onWave: () => {
           const retries = report.performance.retries;
-          Object.assign(report.performance, window.__tmStrapiApi.stats(), {retries});
+          Object.assign(report.performance, window.__tm.api.stats(), {retries});
         }
       });
     }
@@ -798,7 +798,7 @@
         }
         onPage(rows.length, total);
       }
-      for await (const {data, page} of window.__tmStrapiApi.pages(load, {pageSize, parallel, guard})) append(data, page);
+      for await (const {data, page} of window.__tm.api.pages(load, {pageSize, parallel, guard})) append(data, page);
       ensure(rows.length === total && (expectedCount === null || expectedCount === total),
         'Неполный набор данных: ' + path);
       return rows;

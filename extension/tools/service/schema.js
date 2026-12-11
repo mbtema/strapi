@@ -9,10 +9,10 @@
   if (!/^(?:api|plugin)::[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$/.test(uid) ||
       (id && !/^[a-zA-Z0-9]+$/.test(id))) throw Error('Некорректный UID или documentId');
 
-  const token = window.__tmStrapiApi?.getToken() || '';
+  const token = window.__tm?.api?.getToken() || '';
   if (!token) throw Error('Не найден Admin jwtToken');
 
-  const ds = window.__tmStrapiDesignSystem;
+  const ds = window.__tm.design;
   if (!ds?.createToolStatus) throw Error('Обновите расширения через forceUpdate()');
   const ui = ds.createToolStatus('service/schema.js');
   const stop = ui.button('Остановить');
@@ -45,7 +45,7 @@
   async function get(path, optional = false) {
     if (stopped) throw Error('Остановлено пользователем');
     try {
-      const response = await window.__tmStrapiApi.fetch(path, {
+      const response = await window.__tm.api.fetch(path, {
         signal: controller.signal
       });
       if (optional && response.status === 404) return null;
