@@ -181,21 +181,24 @@
     return response.text();
   }
 
-  async function loadManifest(options, commit) {
-    const manifest = JSON.parse(await loadText('manifests/' + options.root + '.json', commit));
-    if (manifest?.schemaVersion !== 1 || !Array.isArray(manifest[options.root])) {
-      throw new Error('Некорректный manifest: ' + options.root);
-    }
-    const files = new Set();
-    return manifest[options.root].map((item, index) => {
-      if (!item || typeof item.file !== 'string' || typeof item.group !== 'string' ||
-          !options.pathPattern.test(item.file) || !options.groups.includes(item.group) ||
-          item.file.split('/')[0] !== item.group || files.has(item.file)) {
-        throw new Error('Некорректная запись manifest: ' + index);
-      }
-      files.add(item.file);
-      return { file: item.file, group: item.group, commit };
-    });
+  async function loadManifest(commit) {
+    const manifest = JSON.parse(await loadText('core/manifest.json', commit));
+    if (manifest?.schemaVersion !== 2) throw new Error('Некорректный manifest');
+    return Object.fromEntries(optionsList.map(options => {
+      const entries = manifest[options.root];
+      if (!Array.isArray(entries)) throw new Error('Некорректный manifest: ' + options.root);
+      const files = new Set();
+      const items = entries.map((file, index) => {
+        if (typeof file !== 'string' || !options.pathPattern.test(file) || files.has(file)) {
+          throw new Error('Некорректная запись manifest: ' + options.root + '[' + index + ']');
+        }
+        const group = file.split('/')[0];
+        if (!options.groups.includes(group)) throw new Error('Некорректная группа: ' + group);
+        files.add(file);
+        return { file, group, commit };
+      });
+      return [options.root, items];
+    }));
   }
 
   function managedToolCode(code, file) {
@@ -352,15 +355,13 @@
     setStatus(state.status, 'Загрузка...');
     try {
       if (runningCommit() !== state.commit) throw new Error('Выполните forceUpdate()');
-      let pending = state.manifests.get(options.root);
-      if (!pending) {
-        pending = loadManifest(options, state.commit).catch(error => {
-          state.manifests.delete(options.root);
+      if (!state.manifest) {
+        state.manifest = loadManifest(state.commit).catch(error => {
+          state.manifest = null;
           throw error;
         });
-        state.manifests.set(options.root, pending);
       }
-      const items = await pending;
+      const items = (await state.manifest)[options.root];
       if (current !== state || !state.dialog.open || state.selection !== selection) return;
       if (runningCommit() !== state.commit) throw new Error('Выполните forceUpdate()');
       if (!items.length) throw new Error('Пустой manifest: ' + options.root);
@@ -405,7 +406,7 @@
       status.setAttribute('role', 'status');
       setStatus(status, 'Загрузка...');
       const state = { dialog, panel, grid, status, tabButtons: [], options: null, loading: false,
-        selection: 0, commit: runningCommit(), manifests: new Map() };
+        selection: 0, commit: runningCommit(), manifest: null };
       optionsList.forEach((options, index) => {
         const tab = add(tabs, 'button', options.title, 'tm-ds-tab');
         tab.type = 'button';

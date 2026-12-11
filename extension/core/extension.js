@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         strapi-extensions
-// @version      1.9.1
-// @description  Загружает и обновляет рабочие Strapi extensions из GitHub manifests
+// @version      2.0.0
+// @description  Загружает и обновляет рабочие Strapi extensions из единого GitHub manifest
 // @match        https://strapi.monamie.kz/admin
 // @match        https://strapi.monamie.kz/admin/*
 // @updateURL    https://raw.githubusercontent.com/mbtema/strapi/main/extension/core/extension.js
@@ -27,9 +27,15 @@
   const CACHE_KEY = 'tm-strapi-extensions-cache-v1';
   const GITHUB_TOKEN_KEY = 'tm-strapi-github-token';
   const LOADER_ATTR = 'data-tm-strapi-extensions-loader';
-  const EXTENSION_ID_RE = /^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/i;
-  const MANIFEST_PATH_RE = /^manifests\/[a-z0-9-]+\.json$/i;
-  const EXTENSION_PATH_RE = /^[a-z0-9-]+(?:\/[a-z0-9-]+)*\/[a-z0-9-]+\.js$/i;
+  const MANIFEST_PATH = 'core/manifest.json';
+  const AUTOLOAD_GROUPS = ['core', 'ui-ux', 'features'];
+  const MODULE_PATTERNS = {
+    core: /^[a-z][a-zA-Z0-9-]*\.js$/,
+    'ui-ux': /^(?:[a-z][a-zA-Z0-9-]*\/)+[a-z][a-zA-Z0-9-]*\.js$/,
+    features: /^[a-z][a-zA-Z0-9-]*\.js$/,
+    tools: /^(?:extractor|pusher|service)\/[a-z][a-zA-Z0-9-]*\.js$/,
+    workflows: /^(?:locale|catalog|migrator|sync(?:\/(?:config|syncer))?)\/[a-z][a-zA-Z0-9-]*\.js$/
+  };
   const VERSION_RE = /^\d+\.\d+\.\d+$/;
   const executedIds = new Set();
 
@@ -226,101 +232,35 @@
     };
   }
 
-  function normalizeRootManifest(manifest) {
-    if (
-      !manifest ||
-      manifest.schemaVersion !== 1 ||
-      !Array.isArray(manifest.manifests) ||
-      manifest.manifests.length === 0
-    ) {
-      throw new Error('Invalid root extensions manifest');
+  function normalizeManifest(manifest, snapshot) {
+    const groups = Object.keys(MODULE_PATTERNS);
+    if (!manifest || manifest.schemaVersion !== 2 ||
+        Object.keys(manifest).some(key => key !== 'schemaVersion' && !groups.includes(key)) ||
+        groups.some(group => !Array.isArray(manifest[group]))) {
+      throw new Error('Invalid manifest: ' + MANIFEST_PATH);
     }
-
-    const paths = [];
-    const seen = new Set();
-
-    manifest.manifests.forEach((value, index) => {
-      const path = String(value || '').trim();
-      const label = `manifests[${index}]`;
-
-      if (!MANIFEST_PATH_RE.test(path)) {
-        throw new Error(`${label}: invalid manifest path`);
-      }
-      if (seen.has(path)) {
-        throw new Error(`${label}: duplicate manifest path ${path}`);
-      }
-
-      seen.add(path);
-      paths.push(path);
-    });
-
-    return paths;
-  }
-
-  function normalizeExtensionsManifest(manifest, sourcePath = '') {
-    if (
-      !manifest ||
-      manifest.schemaVersion !== 1 ||
-      !Array.isArray(manifest.extensions)
-    ) {
-      throw new Error(`${sourcePath || 'extensions manifest'}: invalid extensions manifest`);
-    }
-
     const items = [];
     const ids = new Set();
     const paths = new Set();
-
-    manifest.extensions.forEach((item, index) => {
-      if (item?.enabled !== true) return;
-
-      const id = String(item.id || '').trim();
-      const path = String(item.path || '').trim();
-      const version = String(item.version || '').trim();
-      const label = `${sourcePath || 'extensions manifest'} extensions[${index}]`;
-
-      if (!EXTENSION_ID_RE.test(id)) {
-        throw new Error(`${label}: invalid id`);
+    for (const group of groups) {
+      for (const [index, file] of manifest[group].entries()) {
+        const label = group + '[' + index + ']';
+        if (typeof file !== 'string' || !MODULE_PATTERNS[group].test(file)) {
+          throw new Error(label + ': invalid module path');
+        }
+        const path = group + '/' + file;
+        if (path === 'core/extension.js' || paths.has(path)) {
+          throw new Error(label + ': invalid or duplicate module ' + path);
+        }
+        paths.add(path);
+        const entry = snapshotEntry(snapshot, path);
+        if (!AUTOLOAD_GROUPS.includes(group)) continue;
+        const id = file.slice(0, -3);
+        if (ids.has(id)) throw new Error(label + ': duplicate module id ' + id);
+        ids.add(id);
+        items.push({ id, path, blobSha: entry.sha });
       }
-      if (!VERSION_RE.test(version)) {
-        throw new Error(`${label}: invalid version for ${id}`);
-      }
-      if (!EXTENSION_PATH_RE.test(path)) {
-        throw new Error(`${label}: invalid path for ${id}`);
-      }
-      if (path.split('/').slice(1).join('/') !== `${id}.js`) {
-        throw new Error(`${label}: path does not match id ${id}`);
-      }
-      if (ids.has(id)) {
-        throw new Error(`${label}: duplicate id ${id}`);
-      }
-      if (paths.has(path)) {
-        throw new Error(`${label}: duplicate path ${path}`);
-      }
-
-      ids.add(id);
-      paths.add(path);
-      items.push({ id, path, version });
-    });
-
-    return items;
-  }
-
-  function validateCombinedManifest(items) {
-    const ids = new Set();
-    const paths = new Set();
-
-    items.forEach((item, index) => {
-      if (ids.has(item.id)) {
-        throw new Error(`extensions[${index}]: duplicate id ${item.id} across manifests`);
-      }
-      if (paths.has(item.path)) {
-        throw new Error(`extensions[${index}]: duplicate path ${item.path} across manifests`);
-      }
-
-      ids.add(item.id);
-      paths.add(item.path);
-    });
-
+    }
     return items;
   }
 
@@ -392,20 +332,13 @@
   }
 
   async function loadManifest(snapshot) {
-    const root = parseJson(await snapshotText(snapshot, 'manifests/extensions.json'), 'manifests/extensions.json');
-    const manifestPaths = normalizeRootManifest(root);
-    const groups = await Promise.all(manifestPaths.map(async path =>
-      normalizeExtensionsManifest(parseJson(await snapshotText(snapshot, path), path), path)
-    ));
-    return validateCombinedManifest(groups.flat()).map(item => ({
-      ...item,
-      blobSha: snapshotEntry(snapshot, item.path).sha
-    }));
+    const manifest = parseJson(await snapshotText(snapshot, MANIFEST_PATH), MANIFEST_PATH);
+    return normalizeManifest(manifest, snapshot);
   }
 
   function getSignature(items) {
     return JSON.stringify(
-      items.map(({ id, path, version, blobSha }) => ({ id, path, version, blobSha }))
+      items.map(({ id, path, blobSha }) => ({ id, path, blobSha }))
     );
   }
 
@@ -413,14 +346,16 @@
     return Boolean(
       item?.id &&
       item?.path &&
-      item?.version &&
+      SHA_RE.test(item?.blobSha || '') &&
       typeof item.code === 'string' &&
       item.code.trim()
     );
   }
 
   function hasRunnableCache(cache) {
-    return Array.isArray(cache?.extensions) &&
+    return (cache?.schemaVersion === 2 || cache?.schemaVersion === 3) &&
+      SHA_RE.test(cache.commit || '') &&
+      Array.isArray(cache.extensions) &&
       cache.extensions.length > 0 &&
       cache.extensions.every(isRunnableItem);
   }
@@ -430,7 +365,6 @@
       isRunnableItem(cached) &&
       cached.id === expected.id &&
       cached.path === expected.path &&
-      cached.version === expected.version &&
       SHA_RE.test(expected.blobSha || '') &&
       cached.blobSha === expected.blobSha &&
       gitBlobSha(cached.code) === expected.blobSha
@@ -440,7 +374,7 @@
   function isCacheCurrent(cache, manifest, signature) {
     if (
       !cache ||
-      cache.schemaVersion !== 2 ||
+      cache.schemaVersion !== 3 ||
       cache.signature !== signature ||
       !Array.isArray(cache.extensions) ||
       cache.extensions.length !== manifest.length
@@ -490,16 +424,16 @@
     const silent = options.silent === true;
     const force = options.force === true;
     const commit = await getHead();
-    if (!force && currentCache?.schemaVersion === 2 && currentCache.commit === commit &&
+    if (!force && currentCache?.schemaVersion === 3 && currentCache.commit === commit &&
         Array.isArray(currentCache.extensions) &&
         isCacheCurrent(currentCache, currentCache.extensions, getSignature(currentCache.extensions))) {
       return { updated: false, commit, manifest: currentCache.extensions.map(({ code, ...item }) => item),
         updatedItems: [], removedItems: [] };
     }
     const snapshot = await getSnapshot(commit);
+    const loader = force ? checkLoaderVersion(await snapshotText(snapshot, 'core/extension.js')) : null;
     const manifest = await loadManifest(snapshot);
     const signature = getSignature(manifest);
-    const loader = force ? checkLoaderVersion(await snapshotText(snapshot, 'core/extension.js')) : null;
 
     const cachedExtensions = Array.isArray(currentCache?.extensions) ? currentCache.extensions : [];
     const cachedById = new Map(
@@ -514,8 +448,8 @@
       .filter(item => force || !matchesManifestItem(cachedById.get(item.id), item))
       .map(item => ({
         id: item.id,
-        from: cachedById.get(item.id)?.version || null,
-        to: item.version
+        from: cachedById.get(item.id)?.blobSha || null,
+        to: item.blobSha
       }));
 
     const removedItems = cachedExtensions
@@ -523,14 +457,14 @@
       .filter(item => !manifestIds.has(item.id))
       .map(item => ({
         id: item.id,
-        from: item.version,
+        from: item.blobSha,
         to: null
       }));
 
     const extensions = await Promise.all(
       manifest.map(async item => {
         const cached = cachedById.get(item.id);
-        if (!force && matchesManifestItem(cached, item)) return cached;
+        if (!force && matchesManifestItem(cached, item)) return { ...item, code: cached.code };
 
         const code = await snapshotText(snapshot, item.path);
         if (!code.trim()) throw new Error('Empty extension source: ' + item.path);
@@ -540,7 +474,7 @@
     );
 
     const nextCache = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       commit,
       signature,
       updatedAt: new Date().toISOString(),
@@ -578,7 +512,7 @@
     const commit = cache?.commit || 'unverified legacy cache';
     document.documentElement?.setAttribute('data-tm-extensions-commit', commit);
     console.info('[Extensions] Running commit: ' + commit);
-    console.table((cache?.extensions || []).map(({ id, version, blobSha }) => ({ id, version, blobSha: blobSha || null })));
+    console.table((cache?.extensions || []).map(({ id, path, blobSha }) => ({ id, path, blobSha: blobSha || null })));
   }
 
   let forceUpdatePromise = null;
@@ -591,7 +525,7 @@
         await startupRefresh;
         const result = await refreshCache(readCache(), { silent: true, force: true });
         console.info('[Extensions] Verified commit ' + result.commit + ' (' + result.manifest.length + ' extensions)');
-        console.table(result.manifest.map(({ id, version, blobSha }) => ({ id, version, blobSha })));
+        console.table(result.manifest.map(({ id, path, blobSha }) => ({ id, path, blobSha })));
         if (result.loader?.updateAvailable) {
           console.warn('[Extensions] Update userscript in Tampermonkey: ' + result.loader.localVersion + ' → ' + result.loader.remoteVersion);
         }

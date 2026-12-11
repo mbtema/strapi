@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 2,
+  "core": [
+    "api.js",
+    "bitrix.js",
+    "design.js",
+    "dom.js"
+  ],
+  "ui-ux": [
+    "common/sidebar.js",
+    "common/recordList.js",
+    "common/recordListToolbar.js",
+    "common/entryLayout.js",
+    "relation/attribute.js",
+    "relation/shade.js",
+    "collection/product.js",
+    "collection/attribute.js"
+  ],
+  "features": [
+    "publisher.js",
+    "launcher.js",
+    "barcodeExtractor.js"
+  ],
+  "tools": [
+    "extractor/brandActiveProducts.js",
+    "extractor/categoryTreeProducts.js",
+    "pusher/brandProductsDeactivate.js",
+    "pusher/relationCleanup.js",
+    "service/dom.js",
+    "service/layout.js",
+    "service/network.js",
+    "service/schema.js",
+    "service/styles.js"
+  ],
+  "workflows": [
+    "sync/products.js",
+    "sync/attributes.js",
+    "sync/categories.js",
+    "locale/product.js",
+    "locale/attribute.js",
+    "catalog/groupForward.js",
+    "catalog/groupMirror.js",
+    "catalog/checkNewbies.js",
+    "migrator/product.js"
+  ]
+}
