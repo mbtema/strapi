@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         strapi-extensions
-// @version      2.0.1
+// @version      2.0.2
 // @description  Загружает и обновляет рабочие Strapi extensions из единого GitHub manifest
 // @match        https://strapi.monamie.kz/admin
 // @match        https://strapi.monamie.kz/admin/*
@@ -234,7 +234,7 @@
 
   function normalizeManifest(manifest, snapshot) {
     const groups = Object.keys(MODULE_PATTERNS);
-    if (!manifest || manifest.schemaVersion !== 2 ||
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest) ||
         Object.keys(manifest).some(key => key !== 'schemaVersion' && !groups.includes(key)) ||
         groups.some(group => !Array.isArray(manifest[group]))) {
       throw new Error('Invalid manifest: ' + MANIFEST_PATH);

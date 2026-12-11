@@ -1,5 +1,4 @@
 {
-  "schemaVersion": 2,
   "core": [
     "api.js",
     "bitrix.js",

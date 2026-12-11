@@ -183,7 +183,7 @@
 
   async function loadManifest(commit) {
     const manifest = JSON.parse(await loadText('core/manifest.json', commit));
-    if (manifest?.schemaVersion !== 2) throw new Error('Некорректный manifest');
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('Некорректный manifest');
     return Object.fromEntries(optionsList.map(options => {
       const entries = manifest[options.root];
       if (!Array.isArray(entries)) throw new Error('Некорректный manifest: ' + options.root);
