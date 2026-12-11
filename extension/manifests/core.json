@@ -14,9 +14,9 @@
       "enabled": true
     },
     {
-      "id": "designSystem",
-      "path": "core/designSystem.js",
-      "version": "1.10.1",
+      "id": "design",
+      "path": "core/design.js",
+      "version": "1.10.2",
       "enabled": true
     }
   ]
