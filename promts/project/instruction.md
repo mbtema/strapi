@@ -24,7 +24,7 @@
 - **Исходники без поясняющих комментариев:** без TODO, учебных заметок и закомментированных примеров. Контракты проверять по live/context. Исключения: необходимые директивы (Tampermonkey metadata, shebang, sourceURL) и обязательные юридические notices.
 - Backlog — в GitHub Issues, не context. Перед работой учитывать последние comments пользователя.
 - В scope исправлять сразу; реальный техдолг вне scope → Issue. Не создавать Issues на мелочи и гипотезы.
-- При изменении extension повышать manifest version: fix/optimization → patch; заметное новое поведение → minor; крупная переработка → major. Учитывать актуальный cache/reload contract.
+- При изменении core/features/ui-ux повышать manifest version: fix/optimization → patch; новое поведение → minor; крупная переработка → major. Tools/workflows без отдельной версии. Кеш loader не обновляется при reload; после изменений `forceUpdate()`.
 - **README и `promts/project/context.md` менять только по прямой команде пользователя.** Не открывать README и не обновлять эти файлы автоматически при разработке, рефакторинге, изменении manifests или анализе pipeline. README — краткий каталог назначения/архитектуры скриптов. Context — долговременные CANONICAL contracts; релевантные разделы разрешено читать.
 
 ## 4. Strapi API и данные

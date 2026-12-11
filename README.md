@@ -6,13 +6,14 @@
 
 | Скрипт | Функция и архитектура |
 |---|---|
-| [`extension/extension.js`](./extension/extension.js) | Tampermonkey loader: подключает `core`, `features` и `ui-ux` через manifests, запускает кешированные модули, проверяет commit snapshot и Git blob SHA; `forceUpdate()` обновляет кеш и перезагружает CMS. |
+| [`extension/extension.js`](./extension/extension.js) | Tampermonkey loader: подключает `core`, `features` и `ui-ux` через manifests, запускает локальный кеш без GitHub-запросов при обычном reload; `forceUpdate()` скачивает и проверяет main snapshot и Git blob SHA, обновляет кеш и перезагружает CMS. Опциональный GitHub PAT хранится локально в Tampermonkey. |
 | [`core/auth.js`](./extension/core/auth.js) | Единый источник Admin JWT из cookie jwtToken для browser API. |
 | [`core/bitrix.js`](./extension/core/bitrix.js) | Чтение карточки товара и оригинальных изображений Bitrix через ограниченный GM-транспорт loader; существующая сессия менеджера. |
 | [`features/publisher.js`](./extension/features/publisher.js) | Публикация текущей записи по Alt+Enter через штатную кнопку Strapi. |
+| [`features/barcodeExtractor.js`](./extension/features/barcodeExtractor.js) | Alt+B на карточке Product: читает barcode первого связанного Attribute текущей локали, копирует в буфер и показывает уведомление. |
 | [`features/authenticator.js`](./extension/features/authenticator.js) | Авторизация интерфейса Launcher. |
 | [`features/launcher.js`](./extension/features/launcher.js) | Единый Launcher Alt+L, вкладки Tools/Workflows, registry и JS из одного commit snapshot, защита от повторного запуска. |
-| [`ui-ux/designSystem.js`](./extension/ui-ux/designSystem.js) | Общая визуальная основа: официальные токены и SVG-иконки Strapi, синхронизация Light/Dark, компоненты поиска и навигации, цветовые образцы и модальные окна прогресса. |
+| [`ui-ux/designSystem.js`](./extension/ui-ux/designSystem.js) | Общая визуальная основа: официальные токены и SVG-иконки Strapi, синхронизация Light/Dark, компоненты поиска и навигации, цветовые образцы, toast-уведомления и модальные окна прогресса. |
 | [`ui-ux/collection/attribute.js`](./extension/ui-ux/collection/attribute.js) | Вкладки Content/AR/Marketing/System карточки Attribute, show/hide нативных полей. |
 | [`ui-ux/collection/product.js`](./extension/ui-ux/collection/product.js) | Вкладки контента, фильтров и системных полей Product; смысловые группы без перемещения нативных React-полей. |
 | [`ui-ux/relation/attribute.js`](./extension/ui-ux/relation/attribute.js) | Navigator торговых предложений Product.attributes: поиск, пагинация, ссылки, объём, оттенок и HEX-образцы; нативное управление связями. |
@@ -54,7 +55,10 @@ Launcher (Alt+L → Workflows), registry `extension/manifests/workflows.json`. L
 | [`sync/categories.js`](./extension/workflows/sync/categories.js) | Синхронизирует согласованные поля и связи Category; сохраняет переводы filters_app и productsLabelFilter по ключам, защищает локализованный контент и баннеры. Legacy products, контрольный Publish и проверка целостности. |
 | [`catalog/groupForward.js`](./extension/workflows/catalog/groupForward.js) | Переносит недостающие Products из source Category в target по парам, только connect, dry-run и проверка. |
 | [`catalog/groupMirror.js`](./extension/workflows/catalog/groupMirror.js) | Выравнивает Products внутри групп Category, добавляет недостающие связи с проверкой. |
+| [`catalog/checkNewbies.js`](./extension/workflows/catalog/checkNewbies.js) | Аудит всех RU Product по пяти обязательным полям, нормализация `newFrom1C` с исключениями для подарков и barcode `2000*`; подтверждение, контрольный Save/Publish, последовательная обработка, проверка и CSV `productDocumentId`. |
 | [`migrator/product.js`](./extension/workflows/migrator/product.js) | Одиночная миграция открытого RU Product по ссылке Bitrix Admin: preview, недостающий текст/media, очистка начальных `<br>` в импортируемом HTML, active и categories по полному пути, `newFrom1C=false` независимо от полноты, Save/Publish с проверкой. Без Matcher, CSV и Node.js. |
+
+`catalog/checkNewbies.js` — отдельный аудит наполненности карточек для приложения. Правила определения флага в существующих миграторах отличаются; повторный аудит после миграции актуализирует маркер.
 
 Прежние раздельные Config/Syncer и root locale не входят в активный runtime. Промпты перевода — [`promts/translator/`](./promts/translator). Подробные контракты и диагностика — [`promts/project/context.md`](./promts/project/context.md).
 
