@@ -5,7 +5,7 @@
   const SIZE = 100, CONCURRENCY = 4, PAUSE = 350;
   const KEY = 'tmCheckNewbiesPendingV1', LOCK = '__tmCheckNewbiesRunning', TAG = '[checkNewbies]';
   const TEXT = ['name1'];
-  const MEDIA = ['detail_picture', 'preview_picture'];
+  const MEDIA = ['detail_picture'];
   const REL = ['attributes', 'brand', 'categories'];
   const SCALAR = ['name', 'newFrom1C', ...TEXT, ...MEDIA];
   const ds = window.__tmStrapiDesignSystem, token = window.__tmStrapiAuth?.getToken();
