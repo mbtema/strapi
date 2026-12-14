@@ -143,10 +143,15 @@
                 color: var(--tm-ds-neutral800);
             }
 
+            td[${NAME_WRAP_ATTR}] {
+                min-width: 240px !important;
+            }
+
             td[${NAME_WRAP_ATTR}],
             td[${NAME_WRAP_ATTR}] :is(span, p, div) {
                 white-space: normal !important;
-                overflow-wrap: anywhere !important;
+                overflow-wrap: break-word !important;
+                word-break: normal !important;
                 text-overflow: clip !important;
                 -webkit-line-clamp: unset !important;
                 line-clamp: none !important;
