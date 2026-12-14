@@ -24,6 +24,8 @@
     const LOCALES_BUTTON_ATTR = 'data-tm-record-list-locales-button';
     const HAS_RU_ATTR = 'data-tm-record-list-has-ru';
     const HAS_KK_ATTR = 'data-tm-record-list-has-kk';
+    const BARCODES_ATTR = 'data-tm-record-list-barcodes';
+    const PRODUCT_UID = 'api::product.product';
 
     const HIDDEN_COLUMNS = new Set([
         'to be released in'
@@ -38,6 +40,7 @@
     let destroyed = false;
     let mappingKey = '';
     let idToDocumentId = new Map();
+    let idToBarcodes = new Map();
     let mappingPromise = null;
 
     function ensureStyle() {
@@ -106,6 +109,18 @@
 
             [${LINK_ATTR}][${LINK_READY_ATTR}="false"] {
                 opacity: 0.55 !important;
+            }
+
+            td:has(> [${BARCODES_ATTR}]) > button[aria-haspopup="menu"] {
+                display: none !important;
+            }
+
+            [${BARCODES_ATTR}] {
+                display: block;
+                white-space: pre;
+                user-select: text !important;
+                cursor: text;
+                font-variant-numeric: tabular-nums;
             }
 
             [${COLUMN_HIDDEN_ATTR}] {
@@ -335,39 +350,79 @@
         return [];
     }
 
-    async function fetchCurrentPageMap(context) {
-        const url = `/content-manager/collection-types/${context.uid}?${context.params.toString()}`;
-        try {
-            const json = await window.__tm.api.get(url, {attempts: 2});
-            const map = new Map();
-            for (const item of getRows(json)) {
-                if (item?.id == null || !item?.documentId) continue;
-                map.set(String(item.id), String(item.documentId));
-            }
-            return map;
-        } catch (error) {
-            console.warn('[record-list] Не удалось получить documentId для текущей страницы; используется row.click fallback', error);
-            return new Map();
-        }
+    function extractBarcodes(item, locale) {
+        if (item.locale !== locale || !Array.isArray(item.attributes)) return null;
+        if (!item.attributes.every(attribute => attribute?.locale === locale &&
+            typeof attribute.barcode === 'string' && attribute.barcode.trim() &&
+            !/[\r\n]/.test(attribute.barcode))) return null;
+        return item.attributes.map(attribute => attribute.barcode);
     }
 
-    async function ensureCurrentPageMap(context) {
-        if (mappingKey === context.key && mappingPromise) {
-            return mappingPromise;
-        }
+    async function fetchCurrentPageMap(context, withBarcodes) {
+        const base = `/content-manager/collection-types/${context.uid}?`;
+        const map = new Map();
+        const barcodes = new Map();
+        const locale = context.params.get('plugins[i18n][locale]') || context.params.get('locale') || 'ru';
 
-        mappingKey = context.key;
-        idToDocumentId = new Map();
-
-        mappingPromise = fetchCurrentPageMap(context)
-            .then(map => {
-                if (mappingKey === context.key) {
-                    idToDocumentId = map;
+        try {
+            let json;
+            if (withBarcodes) {
+                const params = new URLSearchParams(context.params);
+                params.set('locale', locale);
+                params.set('populate[attributes][fields][0]', 'documentId');
+                params.set('populate[attributes][fields][1]', 'barcode');
+                try {
+                    json = await window.__tm.api.get(base + params, {attempts: 2});
+                } catch (error) {
+                    console.warn('[record-list] Не удалось загрузить штрихкоды; сохранён нативный список', error);
                 }
-                return map;
+            }
+
+            if (!json) json = await window.__tm.api.get(base + context.params, {attempts: 2});
+
+            let incomplete = 0;
+            for (const item of getRows(json)) {
+                if (item?.id == null || !item?.documentId) continue;
+                const id = String(item.id);
+                map.set(id, String(item.documentId));
+                if (withBarcodes) {
+                    const values = extractBarcodes(item, locale);
+                    if (values !== null) barcodes.set(id, values);
+                    else incomplete++;
+                }
+            }
+            if (incomplete) console.warn('[record-list] Неподтверждённые штрихкоды; сохранён нативный список:', incomplete);
+        } catch (error) {
+            console.warn('[record-list] Не удалось получить documentId для текущей страницы; используется row.click fallback', error);
+        }
+        return {map, barcodes};
+    }
+
+    function resetCurrentPageMap() {
+        mappingKey = '';
+        mappingPromise = null;
+        idToDocumentId = new Map();
+        idToBarcodes = new Map();
+    }
+
+    function ensureCurrentPageMap(context, withBarcodes) {
+        const key = context.key + (withBarcodes ? '|barcodes' : '');
+        if (mappingKey === key && mappingPromise) return mappingPromise;
+
+        resetCurrentPageMap();
+        mappingKey = key;
+
+        const pending = fetchCurrentPageMap(context, withBarcodes)
+            .then(result => {
+                if (!destroyed && mappingPromise === pending) {
+                    idToDocumentId = result.map;
+                    idToBarcodes = result.barcodes;
+                }
+                return result;
             });
 
-        return mappingPromise;
+        mappingPromise = pending;
+        return pending;
     }
 
     function findIdColumnIndex(table) {
@@ -390,6 +445,57 @@
         const match = label.match(/\b(\d+)\s*$/);
 
         return match?.[1] || '';
+    }
+
+    function getBarcodesColumn(table, context) {
+        if (context.uid !== PRODUCT_UID) return -1;
+        return [...table.querySelectorAll('thead th')].findIndex(header =>
+            normalize(header.textContent) === 'attributes'
+        );
+    }
+
+    function clearBarcodes() {
+        document.querySelectorAll(`[${BARCODES_ATTR}]`).forEach(node => node.remove());
+    }
+
+    function stopRowNavigation(event) {
+        event.stopPropagation();
+    }
+
+    function renderBarcodes(table, context, column) {
+        const keep = new Set();
+        if (column >= 0 && context.uid === PRODUCT_UID) {
+            const idColumn = findIdColumnIndex(table);
+            for (const row of table.querySelectorAll('tbody tr')) {
+                const cell = row.children[column];
+                if (!cell) continue;
+                const values = idToBarcodes.get(getRowId(row, idColumn));
+                const native = cell.querySelector(':scope > button[aria-haspopup="menu"]');
+                const count = normalize(native?.textContent).match(/^(\d+) items?$/);
+                if (!values?.length || !count || Number(count[1]) !== values.length) continue;
+
+                let node = cell.querySelector(`:scope > [${BARCODES_ATTR}]`);
+                const value = values.join('\n');
+                if (!node) {
+                    node = document.createElement('div');
+                    node.setAttribute(BARCODES_ATTR, '');
+                    node.setAttribute(CREATED_ATTR, 'record-list');
+                    node.setAttribute('data-tm-ds', '');
+                    node.classList.add('tm-ds-text');
+                    for (const type of ['click', 'dblclick', 'auxclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup']) {
+                        node.addEventListener(type, stopRowNavigation);
+                    }
+                    node.textContent = value;
+                    cell.appendChild(node);
+                } else if (node.textContent !== value) {
+                    node.textContent = value;
+                }
+                keep.add(node);
+            }
+        }
+        document.querySelectorAll(`[${BARCODES_ATTR}]`).forEach(node => {
+            if (!keep.has(node)) node.remove();
+        });
     }
 
     function buildEntryHref(context, documentId) {
@@ -529,15 +635,25 @@
 
     async function applyRowLinks() {
         const context = getListContext();
-        if (!context) return;
+        if (!context) {
+            resetCurrentPageMap();
+            clearBarcodes();
+            return;
+        }
 
         const table = document.querySelector(LIST_TABLE_SELECTOR);
-        if (!table) return;
+        if (!table) {
+            clearBarcodes();
+            return;
+        }
 
+        const column = getBarcodesColumn(table, context);
+        const pending = ensureCurrentPageMap(context, column >= 0);
+        renderBarcodes(table, context, column);
         ensureRowControls(table, context);
 
-        await ensureCurrentPageMap(context);
-        if (destroyed) return;
+        await pending;
+        if (destroyed || mappingPromise !== pending) return;
 
         const freshContext = getListContext();
         if (!freshContext || freshContext.key !== context.key) return;
@@ -545,6 +661,7 @@
         const freshTable = document.querySelector(LIST_TABLE_SELECTOR);
         if (!freshTable) return;
 
+        renderBarcodes(freshTable, freshContext, getBarcodesColumn(freshTable, freshContext));
         ensureRowControls(freshTable, freshContext);
     }
 
@@ -613,6 +730,8 @@
 
         clearVisualMarkers();
         clearListDecorations();
+        clearBarcodes();
+        resetCurrentPageMap();
         cleanupRowLinks();
         document.getElementById(STYLE_ID)?.remove();
     }
