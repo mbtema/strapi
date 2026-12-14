@@ -25,6 +25,7 @@
     const HAS_RU_ATTR = 'data-tm-record-list-has-ru';
     const HAS_KK_ATTR = 'data-tm-record-list-has-kk';
     const BARCODES_ATTR = 'data-tm-record-list-barcodes';
+    const CREATED_DATE_ATTR = 'data-tm-record-list-created-date';
     const PRODUCT_UID = 'api::product.product';
 
     const HIDDEN_COLUMNS = new Set([
@@ -123,6 +124,22 @@
                 font-size: var(--tm-ds-text-size);
                 line-height: var(--tm-ds-text-line);
                 font-variant-numeric: tabular-nums;
+            }
+
+            td:has(> [${CREATED_DATE_ATTR}]) {
+                font-size: 0 !important;
+            }
+
+            td:has(> [${CREATED_DATE_ATTR}]) > :not([${CREATED_DATE_ATTR}]) {
+                display: none !important;
+            }
+
+            [${CREATED_DATE_ATTR}] {
+                font-size: var(--tm-ds-text-size);
+                line-height: var(--tm-ds-text-line);
+                white-space: nowrap;
+                font-variant-numeric: tabular-nums;
+                color: var(--tm-ds-neutral800);
             }
 
             [${COLUMN_HIDDEN_ATTR}] {
@@ -234,16 +251,70 @@
         });
     }
 
+    function formatCreatedDate(value) {
+        const months = ['January', 'February', 'March', 'April', 'May', 'June',
+            'July', 'August', 'September', 'October', 'November', 'December'];
+        const match = String(value).trim().match(/^(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s*)?([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})(?:\s+(?:at\s+)?\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)?$/i);
+        if (!match) return '';
+        const month = months.findIndex(name => name.toLowerCase() === match[1].toLowerCase()) + 1;
+        const day = Number(match[2]);
+        const year = Number(match[3]);
+        if (!month || year < 1000 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return '';
+        return [String(day).padStart(2, '0'), String(month).padStart(2, '0'), match[3]].join('.');
+    }
+
+    function clearCreatedDates(keep = new Set()) {
+        document.querySelectorAll(`[${CREATED_DATE_ATTR}]`).forEach(node => {
+            if (!keep.has(node)) node.remove();
+        });
+    }
+
+    function renderCreatedDates(table, context, headers) {
+        const keep = new Set();
+        const column = context.uid === PRODUCT_UID
+            ? headers.findIndex(header => normalize(header.textContent) === 'createdat')
+            : -1;
+
+        if (column >= 0) {
+            for (const row of table.querySelectorAll('tbody tr')) {
+                const cell = row.children[column];
+                if (!cell || cell.tagName !== 'TD') continue;
+                const node = cell.querySelector(`:scope > [${CREATED_DATE_ATTR}]`);
+                const native = [...cell.childNodes].filter(child => child !== node);
+                if (native.some(child => child.nodeType === 1 &&
+                    (child.matches('a, button, input, [role="button"]') || child.querySelector('a, button, input, [role="button"]')))) continue;
+                const value = formatCreatedDate(native.map(child => child.textContent).join(' ').replace(/\s+/g, ' '));
+                if (!value) continue;
+
+                if (node) {
+                    if (node.textContent !== value) node.textContent = value;
+                    keep.add(node);
+                } else {
+                    const date = document.createElement('span');
+                    date.setAttribute(CREATED_DATE_ATTR, '');
+                    date.setAttribute(CREATED_ATTR, 'record-list');
+                    date.textContent = value;
+                    cell.appendChild(date);
+                    keep.add(date);
+                }
+            }
+        }
+
+        clearCreatedDates(keep);
+    }
+
     function applyListDecorations() {
         clearListDecorations();
 
         const context = getListContext();
-        if (!context) return;
-
-        const table = document.querySelector(LIST_TABLE_SELECTOR);
-        if (!table) return;
+        const table = context && document.querySelector(LIST_TABLE_SELECTOR);
+        if (!table) {
+            clearCreatedDates();
+            return;
+        }
 
         const headers = [...table.querySelectorAll('thead th')];
+        renderCreatedDates(table, context, headers);
 
         headers.forEach((header, index) => {
             const name = normalize(header.textContent);
@@ -732,6 +803,7 @@
 
         clearVisualMarkers();
         clearListDecorations();
+        clearCreatedDates();
         clearBarcodes();
         resetCurrentPageMap();
         cleanupRowLinks();
