@@ -24,8 +24,6 @@
     const LOCALES_BUTTON_ATTR = 'data-tm-record-list-locales-button';
     const HAS_RU_ATTR = 'data-tm-record-list-has-ru';
     const HAS_KK_ATTR = 'data-tm-record-list-has-kk';
-    const PRODUCT_PICTURE_ATTR = 'data-tm-record-list-product-picture';
-    const PRODUCT_UID = 'api::product.product';
 
     const HIDDEN_COLUMNS = new Set([
         'to be released in'
@@ -112,16 +110,6 @@
 
             [${COLUMN_HIDDEN_ATTR}] {
                 display: none !important;
-            }
-
-            td[${PRODUCT_PICTURE_ATTR}] img {
-                width: var(--tm-ds-space10) !important;
-                height: var(--tm-ds-space10) !important;
-                max-width: none !important;
-                max-height: none !important;
-                object-fit: contain !important;
-                border-radius: var(--tm-ds-radius) !important;
-                vertical-align: middle;
             }
 
             [${LOCALES_CELL_ATTR}] {
@@ -229,37 +217,16 @@
         });
     }
 
-    function decorateProductPicture(table, context, headers) {
-        const index = context.uid === PRODUCT_UID
-            ? headers.findIndex(header => normalize(header.textContent) === 'detail_picture')
-            : -1;
-        const cells = new Set(index < 0 ? [] : table.querySelectorAll(`tbody tr > td:nth-child(${index + 1})`));
-
-        document.querySelectorAll(`[${PRODUCT_PICTURE_ATTR}]`).forEach(cell => {
-            if (!cells.has(cell)) cell.removeAttribute(PRODUCT_PICTURE_ATTR);
-        });
-
-        cells.forEach(cell => {
-            if (!cell.hasAttribute(PRODUCT_PICTURE_ATTR)) cell.setAttribute(PRODUCT_PICTURE_ATTR, '');
-        });
-    }
-
-    function clearProductPictures() {
-        document.querySelectorAll(`[${PRODUCT_PICTURE_ATTR}]`).forEach(cell => cell.removeAttribute(PRODUCT_PICTURE_ATTR));
-    }
-
     function applyListDecorations() {
         clearListDecorations();
 
         const context = getListContext();
-        const table = context && document.querySelector(LIST_TABLE_SELECTOR);
-        if (!table) {
-            clearProductPictures();
-            return;
-        }
+        if (!context) return;
+
+        const table = document.querySelector(LIST_TABLE_SELECTOR);
+        if (!table) return;
 
         const headers = [...table.querySelectorAll('thead th')];
-        decorateProductPicture(table, context, headers);
 
         headers.forEach((header, index) => {
             const name = normalize(header.textContent);
@@ -646,7 +613,6 @@
 
         clearVisualMarkers();
         clearListDecorations();
-        clearProductPictures();
         cleanupRowLinks();
         document.getElementById(STYLE_ID)?.remove();
     }
