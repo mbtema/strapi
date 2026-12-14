@@ -20,6 +20,9 @@
     const GROUP_STATE_KEY = 'tm-strapi-sidebar-groups-v1';
 
     const GLOBAL_NAV_ATTR = 'data-tm-global-nav';
+    const GLOBAL_ICON_LINK_ATTR = 'data-tm-global-icon-link';
+    const GLOBAL_ICON_NATIVE_ATTR = 'data-tm-global-icon-native';
+    const GLOBAL_ICON_ATTR = 'data-tm-global-icon';
     const GLOBAL_LOGO_ATTR = 'data-tm-global-logo-hidden';
     const GLOBAL_TOP_SEPARATOR_ATTR = 'data-tm-global-top-separator-hidden';
     const GLOBAL_PROFILE_ATTR = 'data-tm-global-profile';
@@ -332,6 +335,27 @@
             [${HIDDEN_ATTR}],
             [${SINGLE_SOURCE_ATTR}] {
                 display: none !important;
+            }
+
+            [${GLOBAL_ICON_LINK_ATTR}] {
+                position: relative;
+            }
+
+            [${GLOBAL_ICON_LINK_ATTR}] [${GLOBAL_ICON_NATIVE_ATTR}] {
+                visibility: hidden !important;
+            }
+
+            [${GLOBAL_ICON_LINK_ATTR}] > [${GLOBAL_ICON_ATTR}] {
+                position: absolute;
+                inset: 50% auto auto 50%;
+                transform: translate(-50%, -50%);
+                width: 2rem;
+                height: 2rem;
+                color: inherit;
+            }
+
+            [${GLOBAL_ICON_LINK_ATTR}][aria-current="page"] > [${GLOBAL_ICON_ATTR}] {
+                color: var(--tm-ds-primary600);
             }
 
             [${GLOBAL_NAV_ATTR}] > ul {
@@ -705,10 +729,56 @@
         return (link?.textContent || '').trim().replace(/\s+/g, ' ');
     }
 
+    function applyGlobalIcons(menu, homeLink) {
+        const targets = [
+            [homeLink, 'OutlineHome'],
+            [menu?.querySelector('a[aria-label="Content Manager"], a[href="/admin/content-manager"], a[href^="/admin/content-manager/"]'), 'OutlineContentManager'],
+            [menu?.querySelector('a[aria-label="Media Library"], a[href="/admin/plugins/upload"], a[href^="/admin/plugins/upload/"]'), 'OutlineMediaLibrary']
+        ];
+        const keep = new Set();
+
+        for (const [link, name] of targets) {
+            if (!link || !menu?.contains(link)) continue;
+            const nativeIcons = [...link.querySelectorAll('svg')].filter(svg => !svg.closest(`[${GLOBAL_ICON_ATTR}]`));
+            if (nativeIcons.length !== 1) continue;
+            const native = nativeIcons[0];
+            let icon = link.querySelector(`:scope > [${GLOBAL_ICON_ATTR}]`);
+            if (!icon || icon.getAttribute(GLOBAL_ICON_ATTR) !== name) {
+                const next = designSystem.createIcon(name);
+                if (!next) {
+                    console.warn('[sidebar] Design System icon not found: ' + name);
+                    continue;
+                }
+                next.setAttribute(CREATED_ATTR, 'sidebar');
+                next.setAttribute(GLOBAL_ICON_ATTR, name);
+                if (icon) icon.replaceWith(next);
+                else link.appendChild(next);
+                icon = next;
+            }
+            if (!link.hasAttribute(GLOBAL_ICON_LINK_ATTR)) link.setAttribute(GLOBAL_ICON_LINK_ATTR, '');
+            if (!native.hasAttribute(GLOBAL_ICON_NATIVE_ATTR)) native.setAttribute(GLOBAL_ICON_NATIVE_ATTR, '');
+            keep.add(link);
+            keep.add(native);
+            keep.add(icon);
+        }
+
+        document.querySelectorAll(`[${GLOBAL_ICON_LINK_ATTR}], [${GLOBAL_ICON_NATIVE_ATTR}], [${GLOBAL_ICON_ATTR}]`).forEach(node => {
+            if (keep.has(node)) return;
+            if (node.hasAttribute(GLOBAL_ICON_ATTR)) node.remove();
+            else {
+                node.removeAttribute(GLOBAL_ICON_LINK_ATTR);
+                node.removeAttribute(GLOBAL_ICON_NATIVE_ATTR);
+            }
+        });
+    }
+
     function applyGlobalNav() {
         const homeLink = document.querySelector('nav a[aria-label="Home"][href="/admin"]');
         const nav = homeLink?.closest('nav');
-        if (!nav) return;
+        if (!nav) {
+            applyGlobalIcons(null, null);
+            return;
+        }
 
         nav.setAttribute(GLOBAL_NAV_ATTR, '');
 
@@ -724,6 +794,7 @@
         }
 
         const menu = homeLink.closest('ul');
+        applyGlobalIcons(menu, homeLink);
         const profileButton = [...nav.querySelectorAll('button[aria-haspopup="menu"]')]
             .find(button => directChildContaining(nav, button));
         const profileRoot = directChildContaining(nav, profileButton);
@@ -1381,6 +1452,15 @@
         const currentPath = location.pathname.replace(/\/+$/, '');
         if (currentPath !== lastPath) return true;
 
+        if (mutations.some(mutation => {
+            const target = mutation.target;
+            if (!(target instanceof Element)) return false;
+            const nav = target.closest(`[${GLOBAL_NAV_ATTR}]`);
+            if (!nav) return false;
+            if (target.closest('a')) return true;
+            return target.matches('ul, li') && mutation.type === 'childList';
+        })) return true;
+
         if (!sidebar || !document.contains(sidebar)) {
             return mutations.some(mutation =>
                 [...mutation.addedNodes].some(nodeIsRelevant)
@@ -1411,5 +1491,5 @@
     }, true);
 
     ensureStyle();
-    dom.subscribe('common/sidebar', apply, {filter: shouldApply, events: ['popstate']});
+    dom.subscribe('common/sidebar', apply, {attributes: ['href', 'aria-label'], filter: shouldApply, events: ['popstate']});
 })();

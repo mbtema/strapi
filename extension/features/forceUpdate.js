@@ -143,7 +143,7 @@
             button = document.createElement('button');
             button.type = 'button';
             button.className = 'tm-ds-icon-button';
-            const icon = design.createIcon('ArrowClockwise');
+            const icon = design.createIcon('OutlineRefresh');
             if (!icon) {
                 console.warn('[forceUpdate] Иконка недоступна');
                 return;
