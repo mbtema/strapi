@@ -19,7 +19,8 @@
     "publisher.js",
     "launcher.js",
     "barcodeExtractor.js",
-    "forceUpdate.js"
+    "forceUpdate.js",
+    "imageLightbox.js"
   ],
   "tools": [
     "extractor/brandActiveProducts.js",
