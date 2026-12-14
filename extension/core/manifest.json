@@ -18,7 +18,8 @@
   "features": [
     "publisher.js",
     "launcher.js",
-    "barcodeExtractor.js"
+    "barcodeExtractor.js",
+    "forceUpdate.js"
   ],
   "tools": [
     "extractor/brandActiveProducts.js",
