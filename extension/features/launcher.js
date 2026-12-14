@@ -23,7 +23,7 @@
   let opening = false;
 
   const AUTH_KEY = 'tmLauncherAuthorized';
-  const PASSWORD_HASH = 'a8027886ecb23b7ff56b0f5af65b77da19c2a9a7019ed8349823d176eaf318fa';
+  const PASSWORD_HASH = 'be59bab467175d1344a685a67e56c351fb1c64e48147d3acf1c77abfe9e9a724';
   let authPending = null;
 
   function authorized() {
