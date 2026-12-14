@@ -27,6 +27,7 @@
     const BARCODES_ATTR = 'data-tm-record-list-barcodes';
     const CREATED_DATE_ATTR = 'data-tm-record-list-created-date';
     const NAME_WRAP_ATTR = 'data-tm-record-list-name-wrap';
+    const PRODUCT_COLUMN_ATTR = 'data-tm-record-list-product-column';
     const PRODUCT_UID = 'api::product.product';
 
     const HIDDEN_COLUMNS = new Set([
@@ -155,6 +156,52 @@
                 text-overflow: clip !important;
                 -webkit-line-clamp: unset !important;
                 line-clamp: none !important;
+            }
+
+            [${PRODUCT_COLUMN_ATTR}] {
+                box-sizing: border-box;
+            }
+
+            [${PRODUCT_COLUMN_ATTR}="name"] {
+                width: 100% !important;
+                min-width: 240px !important;
+            }
+
+            td[${PRODUCT_COLUMN_ATTR}="name"] :is(span, p, div) {
+                max-width: 100% !important;
+            }
+
+            [${PRODUCT_COLUMN_ATTR}="detail_picture"],
+            [${PRODUCT_COLUMN_ATTR}="attributes"],
+            [${PRODUCT_COLUMN_ATTR}="brand"],
+            [${PRODUCT_COLUMN_ATTR}="createdat"],
+            [${PRODUCT_COLUMN_ATTR}="status"],
+            [${PRODUCT_COLUMN_ATTR}="actions"] {
+                width: var(--tm-product-column-width) !important;
+                min-width: var(--tm-product-column-width) !important;
+                max-width: var(--tm-product-column-width) !important;
+                padding-inline: var(--tm-ds-space2) !important;
+            }
+
+            [${PRODUCT_COLUMN_ATTR}="detail_picture"] { --tm-product-column-width: 104px; }
+            [${PRODUCT_COLUMN_ATTR}="attributes"] { --tm-product-column-width: 140px; }
+            [${PRODUCT_COLUMN_ATTR}="brand"] { --tm-product-column-width: 180px; }
+            [${PRODUCT_COLUMN_ATTR}="createdat"] { --tm-product-column-width: 110px; }
+            [${PRODUCT_COLUMN_ATTR}="status"] { --tm-product-column-width: 110px; }
+            [${PRODUCT_COLUMN_ATTR}="actions"] { --tm-product-column-width: 48px; }
+
+            td[${PRODUCT_COLUMN_ATTR}="brand"] > span {
+                max-width: calc(180px - 2 * var(--tm-ds-space2)) !important;
+            }
+
+            td[${PRODUCT_COLUMN_ATTR}="createdat"] > span:not([${CREATED_DATE_ATTR}]) {
+                max-width: calc(110px - 2 * var(--tm-ds-space2)) !important;
+            }
+
+            td[${PRODUCT_COLUMN_ATTR}="actions"] {
+                display: table-cell !important;
+                vertical-align: middle;
+                text-align: center;
             }
 
             [${COLUMN_HIDDEN_ATTR}] {
@@ -342,6 +389,61 @@
         clearNameWrap(keep);
     }
 
+    function productColumnName(header) {
+        return normalize(header.textContent).replace(/^(name|createdat|brand|attributes|detail_picture)\s*sort on \1$/, '$1')
+            .replace(/^sort on (name|createdat|brand|attributes|detail_picture)$/, '$1');
+    }
+
+    function clearProductColumns(keep = new Map()) {
+        document.querySelectorAll(`[${PRODUCT_COLUMN_ATTR}]`).forEach(cell => {
+            if (!keep.has(cell)) cell.removeAttribute(PRODUCT_COLUMN_ATTR);
+        });
+    }
+
+    function applyProductColumns(table, context, headers) {
+        const keep = new Map();
+        if (context.uid === PRODUCT_UID) {
+            const supported = new Set(['name', 'detail_picture', 'attributes', 'brand', 'createdat', 'status']);
+            const names = headers.map(productColumnName);
+            const rows = [...table.querySelectorAll('tbody tr')];
+            const actionCell = cell => cell?.tagName === 'TD' && [...cell.querySelectorAll('button')].some(button =>
+                normalize(button.textContent) === 'row actions' ||
+                normalize(button.getAttribute('aria-label')) === 'row actions'
+            );
+            const actionHeader = names.length > 1 &&
+                ['', 'row actions', 'actions'].includes(names[names.length - 1]);
+            const actionIndex = actionHeader ? names.length - 1 : names.length;
+            const valid = names[0] === '' && names.includes('name') &&
+                names.slice(1).every((name, index) => supported.has(name) || HIDDEN_COLUMNS.has(name) ||
+                    name === 'available in' || (actionHeader && index + 1 === actionIndex)) &&
+                rows.every(row => row.children.length === names.length ||
+                    (!actionHeader && row.children.length === names.length + 1 && actionCell(row.children[actionIndex])));
+            if (valid) {
+                headers.forEach((header, index) => {
+                    const name = names[index];
+                    if (supported.has(name)) {
+                        keep.set(header, name);
+                        rows.forEach(row => {
+                            const cell = row.children[index];
+                            if (cell?.tagName === 'TD') keep.set(cell, name);
+                        });
+                    } else if (actionHeader && index === actionIndex) {
+                        keep.set(header, 'actions');
+                    }
+                });
+                rows.forEach(row => {
+                    const cell = row.children[actionIndex];
+                    if (actionCell(cell)) keep.set(cell, 'actions');
+                });
+            }
+        }
+
+        clearProductColumns(keep);
+        keep.forEach((name, cell) => {
+            if (cell.getAttribute(PRODUCT_COLUMN_ATTR) !== name) cell.setAttribute(PRODUCT_COLUMN_ATTR, name);
+        });
+    }
+
     function applyListDecorations() {
         clearListDecorations();
 
@@ -350,12 +452,14 @@
         if (!table) {
             clearCreatedDates();
             clearNameWrap();
+            clearProductColumns();
             return;
         }
 
         const headers = [...table.querySelectorAll('thead th')];
         renderCreatedDates(table, context, headers);
         applyNameWrap(table, context, headers);
+        applyProductColumns(table, context, headers);
 
         headers.forEach((header, index) => {
             const name = normalize(header.textContent);
@@ -846,6 +950,7 @@
         clearListDecorations();
         clearCreatedDates();
         clearNameWrap();
+        clearProductColumns();
         clearBarcodes();
         resetCurrentPageMap();
         cleanupRowLinks();
