@@ -59,7 +59,9 @@ async function workflow() {
   const report = {
     status: 'running', ruTotal: 0, kkTotal: 0, checked: 0, matched: 0,
     kkOnly: 0, missingKK: 0, noSourceFields: 0, requests: 0, retries: 0,
-    detailFallbacks: 0, reasons: {}, fields: {}, issues: [], output: [], activeOutput: 0, inactiveOutput: 0, error: null
+    detailFallbacks: 0, relationFallbacks: 0, barcodeFallbacks: 0, paginationFallbacks: 0,
+    exceptions: 0, exceptionReasons: {}, excluded: [],
+    reasons: {}, fields: {}, issues: [], output: [], activeOutput: 0, inactiveOutput: 0, error: null
   };
   window.translateCheckReport = report;
   let ui, stop, save, lastLog = 0, lastPhase = '';
@@ -70,7 +72,7 @@ async function workflow() {
   const options = {guard, onAttempt: () => report.requests++, onRetry: () => report.retries++};
   const get = path => api.get(path, options);
   const details = () => 'Проверено: ' + report.checked + ' · С проблемами: ' + report.issues.length +
-    ' · Без проблем: ' + report.matched + '\nБез KK: ' + report.missingKK +
+    ' · Без проблем: ' + report.matched + ' · Исключений: ' + report.exceptions + '\nБез KK: ' + report.missingKK +
     '\nС проблемами: активных ' + report.activeOutput + ' · неактивных ' + report.inactiveOutput;
   function render(phase, done, total, detail) {
     ui.phase.textContent = phase;
@@ -79,7 +81,9 @@ async function workflow() {
     const now = Date.now();
     if (phase !== lastPhase || now - lastLog >= 5000 || done === total) {
       console.info(TAG, phase, {done, total, requests: report.requests, retries: report.retries,
-        detailFallbacks: report.detailFallbacks, problems: report.issues.length});
+        detailFallbacks: report.detailFallbacks, relationFallbacks: report.relationFallbacks,
+        barcodeFallbacks: report.barcodeFallbacks, paginationFallbacks: report.paginationFallbacks,
+        exceptions: report.exceptions, problems: report.issues.length});
       lastLog = now;
       lastPhase = phase;
     }
@@ -90,16 +94,102 @@ async function workflow() {
       (!own(row, 'publishedAt') || row.publishedAt === null),
       'Неверная версия Product: ' + locale + '/' + (expectedId || row?.documentId));
   }
+  function attributeRelation(raw) {
+    const unwrap = value => value && typeof value === 'object' && own(value, 'data') ? value.data : value;
+    const value = unwrap(raw);
+    if (value === null) return {count: 0, rows: []};
+    if (value && typeof value === 'object' && own(value, 'count')) {
+      ensure(Number.isSafeInteger(value.count) && value.count >= 0, 'Некорректный count attributes');
+      return {count: value.count, rows: value.count ? null : []};
+    }
+    if (value === undefined) return {count: null, rows: null};
+    const rows = (Array.isArray(value) ? value : [value]).map(unwrap);
+    if (!rows.every(row => validId(row?.documentId)) ||
+        new Set(rows.map(row => row.documentId)).size !== rows.length) return {count: null, rows: null};
+    return {count: rows.length, rows};
+  }
+  async function readAttributes(id, expected) {
+    report.relationFallbacks++;
+    let prior = null;
+    async function collect(size, retry) {
+      const rows = [], seen = new Map();
+      let total = null, pages = null;
+      for await (const {data, page} of api.pages(page => {
+        const params = new URLSearchParams({locale: 'ru', status: 'draft', page: String(page), pageSize: String(size)});
+        return get('/content-manager/relations/api::product.product/' + encodeURIComponent(id) + '/attributes?' + params);
+      }, {pageSize: size, guard})) {
+        const p = data?.pagination;
+        ensure(Array.isArray(data?.results) && Number(p?.page) === page &&
+          Number.isSafeInteger(p?.total) && p.total >= 0 && Number.isSafeInteger(p.pageCount) &&
+          p.pageCount >= 0 && data.results.length <= size &&
+          (p.total === 0 ? data.results.length === 0 && p.pageCount <= 1 : p.pageCount >= page && data.results.length > 0),
+          'Некорректная пагинация attributes: ' + id);
+        if (total === null) {
+          total = p.total; pages = p.pageCount;
+          ensure((expected === null || total === expected) && (prior === null || total === prior),
+            'Изменился count attributes: ' + id);
+        }
+        ensure(p.total === total && p.pageCount === pages, 'Изменились attributes: ' + id);
+        for (const row of data.results) {
+          ensure(validId(row?.documentId) && row.locale === 'ru', 'Некорректная relation attributes: ' + id);
+          const old = seen.get(row.documentId);
+          if (old) {
+            if (!retry && old.page !== page && Number.isSafeInteger(row.id) && row.id === old.id) {
+              prior = total;
+              return null;
+            }
+            throw Error('Дубль attributes: ' + id);
+          }
+          seen.set(row.documentId, {page, id: row.id});
+          rows.push(row);
+        }
+      }
+      ensure(rows.length === total, 'Неполные attributes: ' + id);
+      return rows;
+    }
+    let rows = await collect(100, false);
+    if (rows === null) {
+      report.paginationFallbacks++;
+      console.warn(TAG, 'Повтор пагинации attributes', id, 97);
+      rows = await collect(97, true);
+    }
+    return rows;
+  }
+  async function exclusion(row, source) {
+    ensure(typeof source.name === 'string', 'Не удалось прочитать name: ' + row.documentId + '/ru');
+    if (source.name.toLowerCase().includes('подарок')) return 'gift';
+    const relation = attributeRelation(row.attributes === undefined ? source.attributes : row.attributes);
+    const rows = relation.rows ?? await readAttributes(row.documentId, relation.count);
+    for (const attribute of rows) {
+      guard();
+      ensure(!attribute.locale || attribute.locale === 'ru', 'Неверная локаль Attribute: ' + attribute.documentId);
+      let barcode = attribute.barcode;
+      if (typeof barcode !== 'string') {
+        report.barcodeFallbacks++;
+        const response = await get('/content-manager/collection-types/api::attribute.attribute/' +
+          encodeURIComponent(attribute.documentId) + '?locale=ru&status=draft');
+        const detail = response?.data;
+        ensure(detail?.documentId === attribute.documentId && detail.locale === 'ru' && detail.publishedAt === null,
+          'Не подтверждена версия Attribute: ' + attribute.documentId);
+        barcode = detail.barcode;
+      }
+      ensure(typeof barcode === 'string', 'Не удалось прочитать barcode: ' + attribute.documentId);
+      if (barcode.startsWith('2000')) return 'barcode2000';
+    }
+    return '';
+  }
   async function parse(row, locale) {
     let source = row;
     if (FIELDS.some(field => !own(row, field) || row[field] === undefined) ||
-        (locale === 'ru' && typeof row.active !== 'boolean')) {
+        (locale === 'ru' && (typeof row.active !== 'boolean' || typeof row.name !== 'string'))) {
       report.detailFallbacks++;
       const response = await get(BASE + '/' + encodeURIComponent(row.documentId) + '?locale=' + locale + '&status=draft');
       source = response?.data;
       validateRow(source, locale, row.documentId);
       ensure(source.id === row.id, 'Изменилась версия Product: ' + row.documentId + '/' + locale);
     }
+    const exception = locale === 'ru' ? await exclusion(row, source) : '';
+    if (exception) return {documentId: row.documentId, exception};
     const values = {};
     for (const field of FIELDS) {
       ensure(own(source, field) && (source[field] === null || typeof source[field] === 'string'),
@@ -115,6 +205,10 @@ async function workflow() {
     render('Чтение Product ' + locale.toUpperCase(), 0, null, details());
     for await (const {rows, total} of api.pages((page, size) => {
       const params = new URLSearchParams({locale, status: 'draft', sort: 'id:ASC', page: String(page), pageSize: String(size)});
+      if (locale === 'ru') {
+        params.set('populate[attributes][fields][0]', 'documentId');
+        params.set('populate[attributes][fields][1]', 'barcode');
+      }
       return get(BASE + '?' + params);
     }, {pageSize: 100, parallel: true, guard, key: row => row.documentId})) {
       for (const row of rows) {
@@ -190,7 +284,13 @@ async function workflow() {
     report.kkOnly = [...kk.keys()].filter(id => !ru.has(id)).length;
     for (const [id, record] of ru) {
       guard();
-      classify(id, record.values, kk.get(id)?.values, record.active);
+      if (record.exception) {
+        report.exceptions++;
+        report.exceptionReasons[record.exception] = (report.exceptionReasons[record.exception] || 0) + 1;
+        report.excluded.push({documentId: id, reason: record.exception});
+      } else {
+        classify(id, record.values, kk.get(id)?.values, record.active);
+      }
       report.checked++;
       if (report.checked % 200 === 0 || report.checked === ru.size) {
         render('Проверка переводов RU → KK', report.checked, ru.size, details());
@@ -198,7 +298,7 @@ async function workflow() {
       }
     }
     guard();
-    ensure(report.checked === ru.size && report.matched + report.issues.length === ru.size &&
+    ensure(report.checked === ru.size && report.matched + report.issues.length + report.exceptions === ru.size &&
       report.activeOutput + report.inactiveOutput === report.issues.length, 'Проверка не завершена');
     report.output = report.issues.map(item => item.documentId).sort();
     report.status = 'completed';
