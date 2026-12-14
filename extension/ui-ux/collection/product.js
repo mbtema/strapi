@@ -17,6 +17,8 @@
     const FILTER_GROUP_ORDER_ATTR = 'data-tm-product-filter-group-order';
     const FILTER_SORT_ATTR = 'data-tm-product-filter-sort';
     const FILTER_SORT_PROP = '--tm-product-filter-order';
+    const MIGRATOR_ATTR = 'data-tm-product-migrator';
+    let migratorLaunching = false;
 
     const FILTER_FIELDS = new Set([
         'is_hypoallergenic',
@@ -132,6 +134,15 @@
         style.id = STYLE_ID;
 
         style.textContent = `
+            [${MIGRATOR_ATTR}] {
+                display: inline-flex;
+                flex: 0 0 auto;
+            }
+            [${MIGRATOR_ATTR}] > button {
+                height: 32px;
+                min-height: 32px;
+                white-space: nowrap;
+            }
             ${ROOT_SELECTOR} {
                 width:100%;
                 margin:0 0 var(--tm-ds-space3);
@@ -549,7 +560,67 @@
         activeTab = 'content';
     }
 
+    function migratorContext() {
+        const id = decodeURIComponent(location.pathname).match(/^\/admin\/content-manager\/collection-types\/api::product\.product\/([a-z0-9]+)\/?$/i)?.[1];
+        const params = new URLSearchParams(location.search);
+        return Boolean(id && id !== 'create' && params.get('plugins[i18n][locale]') === 'ru' &&
+            [null, 'draft'].includes(params.get('status')));
+    }
+
+    function applyMigratorButton() {
+        const existing = [...document.querySelectorAll(`[${MIGRATOR_ATTR}]`)];
+        const actions = migratorContext() && document.querySelector('main [data-tm-entry-actions="true"]');
+        const publish = actions && [...actions.querySelectorAll(':scope > button')].find(button =>
+            /^publish$/i.test(button.textContent.trim()));
+        if (!publish) {
+            existing.forEach(node => node.remove());
+            return;
+        }
+
+        let root = existing.find(node => node.parentElement === actions);
+        existing.filter(node => node !== root).forEach(node => node.remove());
+
+        if (!root) {
+            root = document.createElement('span');
+            root.setAttribute(MIGRATOR_ATTR, '');
+            root.setAttribute(CREATED_ATTR, 'product-migrator');
+            root.setAttribute('data-tm-ds', '');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'tm-ds-button';
+            button.textContent = 'Migrator';
+            button.title = 'Перенос товара из Bitrix';
+            button.addEventListener('click', async () => {
+                if (migratorLaunching || !migratorContext()) return;
+                const launch = window.__tmLauncher?.launchProductMigrator;
+                if (typeof launch !== 'function') {
+                    window.__tm.design?.showToast?.('Выполните forceUpdate()', 'error');
+                    console.warn('[product-migrator] Launcher недоступен');
+                    return;
+                }
+                migratorLaunching = true;
+                button.disabled = true;
+                button.setAttribute('aria-busy', 'true');
+                try {
+                    await launch();
+                } catch (error) {
+                    console.warn('[product-migrator]', error);
+                    window.__tm.design?.showToast?.('Не удалось запустить Product Migrator', 'error');
+                } finally {
+                    migratorLaunching = false;
+                    applyMigratorButton();
+                }
+            });
+            root.appendChild(button);
+        }
+        if (root.nextElementSibling !== publish || root.parentElement !== actions) actions.insertBefore(root, publish);
+        const button = root.querySelector('button');
+        button.disabled = migratorLaunching;
+        button.setAttribute('aria-busy', String(migratorLaunching));
+    }
+
     function apply() {
+        applyMigratorButton();
         if (!isProductEntry()) {
             if (currentPanel || document.querySelector(ROOT_SELECTOR)) cleanup();
             return;
@@ -576,5 +647,5 @@
         applyVisibility();
     }
 
-    dom.subscribe('collection/product', apply, {events: ['popstate']});
+    dom.subscribe('collection/product', apply, {attributes: ['aria-selected'], events: ['popstate', 'pageshow']});
 })();
