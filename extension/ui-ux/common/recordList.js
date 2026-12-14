@@ -272,7 +272,7 @@
     function renderCreatedDates(table, context, headers) {
         const keep = new Set();
         const column = context.uid === PRODUCT_UID
-            ? headers.findIndex(header => normalize(header.textContent) === 'createdat')
+            ? headers.findIndex(header => /^(?:createdat\s*)?(?:sort on createdat)$|^createdat$/.test(normalize(header.textContent)))
             : -1;
 
         if (column >= 0) {
