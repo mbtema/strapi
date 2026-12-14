@@ -139,6 +139,9 @@
                 flex: 0 0 auto;
             }
             [${MIGRATOR_ATTR}] > button {
+                width: 128px;
+                min-width: 128px;
+                max-width: 128px;
                 height: 32px;
                 min-height: 32px;
                 white-space: nowrap;
@@ -587,7 +590,7 @@
             root.setAttribute('data-tm-ds', '');
             const button = document.createElement('button');
             button.type = 'button';
-            button.className = 'tm-ds-button';
+            button.className = 'tm-ds-button tm-ds-button-secondary';
             button.textContent = 'Migrator';
             button.title = 'Перенос товара из Bitrix';
             button.addEventListener('click', async () => {

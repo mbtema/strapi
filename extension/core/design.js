@@ -604,6 +604,17 @@
             background:var(--tm-ds-neutral0)
         }
         [data-tm-ds] .tm-ds-button:active:not(:disabled){background:var(--tm-ds-neutral150)}
+        [data-tm-ds] .tm-ds-button.tm-ds-button-secondary:not(:disabled){
+            border-color:var(--tm-ds-primary200);
+            background:var(--tm-ds-primary100);color:var(--tm-ds-primary700)
+        }
+        [data-tm-ds] .tm-ds-button.tm-ds-button-secondary:hover:not(:disabled){
+            background:var(--tm-ds-neutral0)
+        }
+        [data-tm-ds] .tm-ds-button.tm-ds-button-secondary:active:not(:disabled){
+            background:var(--tm-ds-neutral0);border-color:var(--tm-ds-primary600);
+            color:var(--tm-ds-primary600)
+        }
         [data-tm-ds] .tm-ds-button:disabled,
         [data-tm-ds] .tm-ds-input:disabled{
             border-color:var(--tm-ds-neutral200);background:var(--tm-ds-neutral150);
