@@ -77,18 +77,24 @@
             }
 
             th[${SELECT_CELL_ATTR}],
-            td[${SELECT_CELL_ATTR}] {
-                width: 60px !important;
-                min-width: 60px !important;
-                max-width: 60px !important;
+            td[${SELECT_CELL_ATTR}]:has([${LINK_ATTR}]) {
+                width: 36px !important;
+                min-width: 36px !important;
+                max-width: 36px !important;
+                padding-inline: var(--tm-ds-space1) !important;
                 box-sizing: border-box !important;
+            }
+
+            th[${SELECT_CELL_ATTR}] :is(button[role="checkbox"], input[type="checkbox"]),
+            td[${SELECT_CELL_ATTR}] [${ACTIONS_ATTR}]:has(> [${LINK_ATTR}]) > button[role="checkbox"] {
+                display: none !important;
             }
 
             [${ACTIONS_ATTR}] {
                 display: inline-flex !important;
                 align-items: center !important;
                 justify-content: flex-start !important;
-                gap: 6px !important;
+                gap: 0 !important;
                 width: max-content !important;
                 min-width: 0 !important;
                 white-space: nowrap !important;
