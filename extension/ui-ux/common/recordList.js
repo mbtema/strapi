@@ -26,6 +26,7 @@
     const HAS_KK_ATTR = 'data-tm-record-list-has-kk';
     const BARCODES_ATTR = 'data-tm-record-list-barcodes';
     const CREATED_DATE_ATTR = 'data-tm-record-list-created-date';
+    const NAME_WRAP_ATTR = 'data-tm-record-list-name-wrap';
     const PRODUCT_UID = 'api::product.product';
 
     const HIDDEN_COLUMNS = new Set([
@@ -140,6 +141,15 @@
                 white-space: nowrap;
                 font-variant-numeric: tabular-nums;
                 color: var(--tm-ds-neutral800);
+            }
+
+            td[${NAME_WRAP_ATTR}],
+            td[${NAME_WRAP_ATTR}] :is(span, p, div) {
+                white-space: normal !important;
+                overflow-wrap: anywhere !important;
+                text-overflow: clip !important;
+                -webkit-line-clamp: unset !important;
+                line-clamp: none !important;
             }
 
             [${COLUMN_HIDDEN_ATTR}] {
@@ -303,6 +313,30 @@
         clearCreatedDates(keep);
     }
 
+    function clearNameWrap(keep = new Set()) {
+        document.querySelectorAll(`[${NAME_WRAP_ATTR}]`).forEach(cell => {
+            if (!keep.has(cell)) cell.removeAttribute(NAME_WRAP_ATTR);
+        });
+    }
+
+    function applyNameWrap(table, context, headers) {
+        const keep = new Set();
+        const column = context.uid === PRODUCT_UID
+            ? headers.findIndex(header => /^(?:name\s*)?sort on name$|^name$/.test(normalize(header.textContent)))
+            : -1;
+
+        if (column >= 0) {
+            for (const row of table.querySelectorAll('tbody tr')) {
+                const cell = row.children[column];
+                if (cell?.tagName !== 'TD') continue;
+                keep.add(cell);
+                if (!cell.hasAttribute(NAME_WRAP_ATTR)) cell.setAttribute(NAME_WRAP_ATTR, '');
+            }
+        }
+
+        clearNameWrap(keep);
+    }
+
     function applyListDecorations() {
         clearListDecorations();
 
@@ -310,11 +344,13 @@
         const table = context && document.querySelector(LIST_TABLE_SELECTOR);
         if (!table) {
             clearCreatedDates();
+            clearNameWrap();
             return;
         }
 
         const headers = [...table.querySelectorAll('thead th')];
         renderCreatedDates(table, context, headers);
+        applyNameWrap(table, context, headers);
 
         headers.forEach((header, index) => {
             const name = normalize(header.textContent);
@@ -804,6 +840,7 @@
         clearVisualMarkers();
         clearListDecorations();
         clearCreatedDates();
+        clearNameWrap();
         clearBarcodes();
         resetCurrentPageMap();
         cleanupRowLinks();
