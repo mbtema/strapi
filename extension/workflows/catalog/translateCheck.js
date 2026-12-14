@@ -59,7 +59,7 @@ async function workflow() {
   const report = {
     status: 'running', ruTotal: 0, kkTotal: 0, checked: 0, matched: 0,
     kkOnly: 0, missingKK: 0, noSourceFields: 0, requests: 0, retries: 0,
-    detailFallbacks: 0, reasons: {}, fields: {}, issues: [], output: [], error: null
+    detailFallbacks: 0, reasons: {}, fields: {}, issues: [], output: [], activeOutput: 0, inactiveOutput: 0, error: null
   };
   window.translateCheckReport = report;
   let ui, stop, save, lastLog = 0, lastPhase = '';
@@ -70,7 +70,8 @@ async function workflow() {
   const options = {guard, onAttempt: () => report.requests++, onRetry: () => report.retries++};
   const get = path => api.get(path, options);
   const details = () => 'Проверено: ' + report.checked + ' · С проблемами: ' + report.issues.length +
-    ' · Без проблем: ' + report.matched + '\nБез KK: ' + report.missingKK;
+    ' · Без проблем: ' + report.matched + '\nБез KK: ' + report.missingKK +
+    '\nС проблемами: активных ' + report.activeOutput + ' · неактивных ' + report.inactiveOutput;
   function render(phase, done, total, detail) {
     ui.phase.textContent = phase;
     ui.setProgress(done, total);
@@ -91,7 +92,8 @@ async function workflow() {
   }
   async function parse(row, locale) {
     let source = row;
-    if (FIELDS.some(field => !own(row, field) || row[field] === undefined)) {
+    if (FIELDS.some(field => !own(row, field) || row[field] === undefined) ||
+        (locale === 'ru' && typeof row.active !== 'boolean')) {
       report.detailFallbacks++;
       const response = await get(BASE + '/' + encodeURIComponent(row.documentId) + '?locale=' + locale + '&status=draft');
       source = response?.data;
@@ -104,7 +106,8 @@ async function workflow() {
         'Не удалось прочитать ' + row.documentId + '/' + locale + '/' + field);
       values[field] = visibleText(source[field], field === 'detail_text');
     }
-    return {documentId: row.documentId, values};
+    if (locale === 'ru') ensure(typeof source.active === 'boolean', 'Не удалось прочитать active: ' + row.documentId + '/ru');
+    return {documentId: row.documentId, values, active: locale === 'ru' ? source.active : undefined};
   }
   async function read(locale) {
     const records = new Map();
@@ -123,7 +126,7 @@ async function workflow() {
       const failure = settled.find(item => item.status === 'rejected');
       if (failure) throw failure.reason;
       guard();
-      for (const {value} of settled) records.set(value.documentId, value.values);
+      for (const {value} of settled) records.set(value.documentId, value);
       report[locale + 'Total'] = total;
       render('Чтение Product ' + locale.toUpperCase(), records.size, total, details());
     }
@@ -132,7 +135,8 @@ async function workflow() {
   }
   function download() {
     ensure(report.status === 'completed', 'CSV ещё не готов');
-    const url = URL.createObjectURL(new Blob(['\uFEFF' + ['productDocumentId', ...report.output].join('\r\n') + '\r\n'],
+    const rows = report.issues.slice().sort((a, b) => a.documentId.localeCompare(b.documentId));
+    const url = URL.createObjectURL(new Blob(['\uFEFF' + ['productDocumentId;active', ...rows.map(item => item.documentId + ';' + item.active)].join('\r\n') + '\r\n'],
       {type: 'text/csv;charset=utf-8'}));
     const link = document.createElement('a');
     link.href = url;
@@ -142,7 +146,7 @@ async function workflow() {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  function classify(documentId, ru, kk) {
+  function classify(documentId, ru, kk, active) {
     const fields = {};
     const reasons = new Set();
     if (!kk) {
@@ -166,7 +170,8 @@ async function workflow() {
       return;
     }
     for (const reason of reasons) report.reasons[reason] = (report.reasons[reason] || 0) + 1;
-    report.issues.push({documentId, reasons: [...reasons], fields});
+    report.issues.push({documentId, active, reasons: [...reasons], fields});
+    if (active) report.activeOutput++; else report.inactiveOutput++;
   }
   try {
     ui = ds.createToolStatus('catalog/translateCheck.js');
@@ -183,9 +188,9 @@ async function workflow() {
     const ru = await read('ru');
     const kk = await read('kk');
     report.kkOnly = [...kk.keys()].filter(id => !ru.has(id)).length;
-    for (const [id, values] of ru) {
+    for (const [id, record] of ru) {
       guard();
-      classify(id, values, kk.get(id));
+      classify(id, record.values, kk.get(id)?.values, record.active);
       report.checked++;
       if (report.checked % 200 === 0 || report.checked === ru.size) {
         render('Проверка переводов RU → KK', report.checked, ru.size, details());
@@ -193,7 +198,8 @@ async function workflow() {
       }
     }
     guard();
-    ensure(report.checked === ru.size && report.matched + report.issues.length === ru.size, 'Проверка не завершена');
+    ensure(report.checked === ru.size && report.matched + report.issues.length === ru.size &&
+      report.activeOutput + report.inactiveOutput === report.issues.length, 'Проверка не завершена');
     report.output = report.issues.map(item => item.documentId).sort();
     report.status = 'completed';
     save.hidden = false;
