@@ -114,6 +114,13 @@
                 opacity: 0.55 !important;
             }
 
+            [${LINK_ATTR}]:not(:hover):not(:focus-visible) {
+                color: transparent !important;
+                background: transparent !important;
+                border-color: transparent !important;
+                box-shadow: none !important;
+            }
+
             td:has(> [${BARCODES_ATTR}]) > button[aria-haspopup="menu"] {
                 display: none !important;
             }
