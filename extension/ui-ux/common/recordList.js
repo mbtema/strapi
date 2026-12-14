@@ -120,6 +120,8 @@
                 white-space: pre;
                 user-select: text !important;
                 cursor: text;
+                font-size: var(--tm-ds-text-size);
+                line-height: var(--tm-ds-text-line);
                 font-variant-numeric: tabular-nums;
             }
 
