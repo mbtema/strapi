@@ -73,28 +73,41 @@
             }
             dialog[${ATTR}][open] {
                 display: grid;
-                grid-template-rows: auto minmax(0, 1fr);
-                gap: var(--tm-ds-space2);
-            }
-            [${ATTR}] > header {
-                display: flex;
-                justify-content: flex-end;
+                place-items: center;
+                grid-template: minmax(0, 1fr) / minmax(0, 1fr);
             }
             [${ATTR}] > section {
-                display: grid;
-                place-items: center;
-                min-height: 0;
+                position: relative;
+                width: fit-content;
+                max-width: 100%;
                 min-width: 0;
+                min-height: 0;
+            }
+            [${ATTR}] > section[data-tm-lightbox-loaded] {
+                width: min(100%, calc((100dvh - 4 * var(--tm-ds-space4)) * var(--tm-lightbox-ratio)));
             }
             [${ATTR}] > section > img {
+                display: block;
                 width: 100%;
-                height: 100%;
-                min-height: 0;
+                height: auto;
                 object-fit: contain;
                 border-radius: var(--tm-ds-radius);
             }
+            [${ATTR}] > section > button {
+                position: absolute;
+                top: var(--tm-ds-space2);
+                right: var(--tm-ds-space2);
+                z-index: 1;
+                width: var(--tm-ds-button-height);
+                height: var(--tm-ds-button-height);
+                padding: 0;
+                color: var(--tm-ds-neutral800);
+                box-shadow: 0 2px 8px rgba(0,0,0,.25);
+            }
             [${ATTR}] [role="status"] {
+                margin: 0;
                 padding: var(--tm-ds-space4);
+                padding-inline-end: calc(var(--tm-ds-button-height) + 3 * var(--tm-ds-space2));
                 background: var(--tm-ds-neutral0);
                 color: var(--tm-ds-neutral800);
                 border-radius: var(--tm-ds-radius);
@@ -126,7 +139,6 @@
         dialog.setAttribute('data-tm-tool-dialog', '');
         dialog.setAttribute('aria-label', 'Просмотр изображения');
 
-        const header = document.createElement('header');
         const closeButton = document.createElement('button');
         closeButton.type = 'button';
         closeButton.className = 'tm-ds-icon-button';
@@ -136,8 +148,6 @@
         const icon = design.createIcon('Cross');
         if (icon) closeButton.appendChild(icon);
         else closeButton.textContent = 'Закрыть';
-        header.appendChild(closeButton);
-
         const stage = document.createElement('section');
         const image = document.createElement('img');
         image.alt = source.alt || 'Изображение';
@@ -146,8 +156,8 @@
         status.className = 'tm-ds-text';
         status.setAttribute('role', 'status');
         status.textContent = 'Загрузка изображения…';
-        stage.append(image, status);
-        dialog.append(header, stage);
+        stage.append(image, status, closeButton);
+        dialog.appendChild(stage);
 
         const state = {dialog, image, source, focus: document.activeElement, route: location.href};
         const original = originalUrl(url);
@@ -155,6 +165,9 @@
 
         image.onload = () => {
             if (active !== state) return;
+            const ratio = image.naturalWidth / image.naturalHeight;
+            stage.style.setProperty('--tm-lightbox-ratio', String(Number.isFinite(ratio) && ratio > 0 ? ratio : 1));
+            stage.setAttribute('data-tm-lightbox-loaded', '');
             status.hidden = true;
             image.hidden = false;
         };
@@ -173,7 +186,7 @@
 
         closeButton.addEventListener('click', close);
         dialog.addEventListener('click', event => {
-            if (event.target === dialog || event.target === stage || event.target === header) close();
+            if (event.target === dialog || event.target === stage) close();
         });
         dialog.addEventListener('cancel', event => {
             event.preventDefault();
