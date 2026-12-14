@@ -4,16 +4,18 @@
 
 ## Strapi Admin — расширения
 
+Весь runtime находится в `extension/`. Core — общие сервисы; UI/UX — улучшения нативного интерфейса; Features — дополнительные возможности; Tools — самостоятельные инструменты; Workflows — бизнес-процессы. Единый реестр `core/manifest.json` задаёт пути и порядок автозагрузки Core → UI/UX → Features; Tools/Workflows запускаются по требованию. Версий и флагов подключения отдельных модулей нет.
+
 | Скрипт | Функция и архитектура |
 |---|---|
-| [`extension/extension.js`](./extension/extension.js) | Tampermonkey loader: подключает `core`, `features` и `ui-ux` через manifests, запускает локальный кеш без GitHub-запросов при обычном reload; `forceUpdate()` скачивает и проверяет main snapshot и Git blob SHA, обновляет кеш и перезагружает CMS. Опциональный GitHub PAT хранится локально в Tampermonkey. |
-| [`core/auth.js`](./extension/core/auth.js) | Единый источник Admin JWT из cookie jwtToken для browser API. |
+| [`core/extension.js`](./extension/core/extension.js) | Самостоятельный Tampermonkey loader: запуск из постоянного кеша без проверки GitHub; `forceUpdate()` скачивает проверенный main snapshot (Git Blob SHA) и обновляет кеш. Привилегированный транспорт GitHub/Bitrix, локальный опциональный PAT. |
+| [`core/api.js`](./extension/core/api.js) | Общий Strapi API: Admin JWT, HTTP/JSON, адаптивная очередь чтения, последовательные записи по умолчанию, GET retry, пагинация и статистика. |
 | [`core/bitrix.js`](./extension/core/bitrix.js) | Чтение карточки товара и оригинальных изображений Bitrix через ограниченный GM-транспорт loader; существующая сессия менеджера. |
 | [`features/publisher.js`](./extension/features/publisher.js) | Публикация текущей записи по Alt+Enter через штатную кнопку Strapi. |
 | [`features/barcodeExtractor.js`](./extension/features/barcodeExtractor.js) | Alt+B на карточке Product: читает barcode первого связанного Attribute текущей локали, копирует в буфер и показывает уведомление. |
-| [`features/authenticator.js`](./extension/features/authenticator.js) | Авторизация интерфейса Launcher. |
-| [`features/launcher.js`](./extension/features/launcher.js) | Единый Launcher Alt+L, вкладки Tools/Workflows, registry и JS из одного commit snapshot, защита от повторного запуска. |
-| [`ui-ux/designSystem.js`](./extension/ui-ux/designSystem.js) | Общая визуальная основа: официальные токены и SVG-иконки Strapi, синхронизация Light/Dark, компоненты поиска и навигации, цветовые образцы, toast-уведомления и модальные окна прогресса. |
+| [`features/launcher.js`](./extension/features/launcher.js) | Alt+L, вкладки Tools/Workflows, встроенная UI-авторизация, реестр и JS из закреплённого commit snapshot, защита от повторного запуска. |
+| [`core/design.js`](./extension/core/design.js) | Общая визуальная основа: токены и SVG Strapi, Light/Dark, поиск, навигация, цветовые образцы, toast и прогресс. |
+| [`core/dom.js`](./extension/core/dom.js) | Общий MutationObserver, подписки UI-модулей с фильтрацией изменений и событий, пакетное обновление через rAF. |
 | [`ui-ux/collection/attribute.js`](./extension/ui-ux/collection/attribute.js) | Вкладки Content/AR/Marketing/System карточки Attribute, show/hide нативных полей. |
 | [`ui-ux/collection/product.js`](./extension/ui-ux/collection/product.js) | Вкладки контента, фильтров и системных полей Product; смысловые группы без перемещения нативных React-полей. |
 | [`ui-ux/relation/attribute.js`](./extension/ui-ux/relation/attribute.js) | Navigator торговых предложений Product.attributes: поиск, пагинация, ссылки, объём, оттенок и HEX-образцы; нативное управление связями. |
@@ -23,11 +25,11 @@
 | [`ui-ux/common/recordListToolbar.js`](./extension/ui-ux/common/recordListToolbar.js) | Компактные Header и Toolbar списка: Back, заголовок и счётчик, поиск, фильтры, текущая локаль RU/KK, настройки и создание записи; CSS Grid без перемещения React-узлов. |
 | [`ui-ux/common/entryLayout.js`](./extension/ui-ux/common/entryLayout.js) | Компоновка штатных действий записи рядом с Draft/Published без копирования React-кнопок. |
 
-UI/UX разделён на `collection` (конкретные карточки), `relation` (целевые связи), `common` (общий интерфейс). Визуальный стандарт — [Strapi Design System](https://design-system.strapi.io/); `designSystem.js` загружается первым.
+UI/UX разделён на `collection` (конкретные карточки), `relation` (целевые связи), `common` (общий интерфейс). Визуальный стандарт — [Strapi Design System](https://design-system.strapi.io/); Общая инфраструктура — `window.__tm.design`, `window.__tm.dom`, `window.__tm.api`.
 
 ## Strapi Admin — Tools
 
-Инструменты запускаются через Launcher (Alt+L → Tools); реестр — `extension/manifests/tools.json` (`file`, `group`).
+Инструменты запускаются через Launcher (Alt+L → Tools); реестр — массив `tools` в `extension/core/manifest.json`.
 
 | Скрипт | Функция и архитектура |
 |---|---|
@@ -44,13 +46,13 @@ UI/UX разделён на `collection` (конкретные карточки)
 
 ## Strapi Admin — Workflows
 
-Launcher (Alt+L → Workflows), registry `extension/manifests/workflows.json`. Locale создаёт и публикует недостающие KK без копирования relations; существующие Published/Modified KK не обрабатываются Locale. Sync: Config → подтверждение → последовательная запись KK → проверка каждой записи и CSV, без повторного полного аудита. Не создаёт отсутствующие локали. Общий GET limiter 4 → 2 → 4; при повторе одинакового ID на разных страницах Relations API — повторное чтение с pageSize=97.
+Launcher (Alt+L → Workflows), реестр — массив `workflows` в `extension/core/manifest.json`. Locale создаёт и публикует недостающие KK без копирования relations; существующие Published/Modified KK не обрабатываются Locale. Sync: Config → подтверждение → последовательная запись KK → проверка каждой записи и CSV, без повторного полного аудита. Не создаёт отсутствующие локали. Общий адаптивный GET scheduler в `core/api.js`; специальные проверки пагинации и fallback `pageSize=100 → 97` при подтверждённом межстраничном дубле остаются в соответствующих workflows.
 
 | Скрипт | Функция и архитектура |
 |---|---|
 | [`locale/product.js`](./extension/workflows/locale/product.js) | Нормализует KK-локали Product: создание, публикация Draft, проверка целостности и зависимостей, журнал, итоговый аудит и CSV. |
 | [`locale/attribute.js`](./extension/workflows/locale/attribute.js) | Нормализует KK-локали Attribute: создание/публикация, проверка записи и Published dependencies, checkpoint, аудит и отчёты. |
-| [`sync/products.js`](./extension/workflows/sync/products.js) | Зеркалирует согласованные поля, media и relations RU → KK, защищает переводы; Config с ограничителем GET, проверка каждой изменённой записи и CSV, без полного финального аудита. |
+| [`sync/products.js`](./extension/workflows/sync/products.js) | Зеркалирует согласованные поля, media и relations RU → KK, защищает переводы; Config через общий API, проверка каждой изменённой записи и CSV, без полного финального аудита. |
 | [`sync/attributes.js`](./extension/workflows/sync/attributes.js) | Зеркалирует 31 из 36 бизнес-полей, включая media и связи; исключает price, label_sales, isInStock, key, bitrix_id. Строгий контракт, журнал и проверка целостности. |
 | [`sync/categories.js`](./extension/workflows/sync/categories.js) | Синхронизирует согласованные поля и связи Category; сохраняет переводы filters_app и productsLabelFilter по ключам, защищает локализованный контент и баннеры. Legacy products, контрольный Publish и проверка целостности. |
 | [`catalog/groupForward.js`](./extension/workflows/catalog/groupForward.js) | Переносит недостающие Products из source Category в target по парам, только connect, dry-run и проверка. |

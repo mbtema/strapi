@@ -1,8 +1,8 @@
 ## 1. Общие правила работы
-- Работать на конкретный результат: готовый URL, JS, ТЗ, сообщение, CSV с минимумом ручных действий.
+- Результат: готовый URL, JS, ТЗ, сообщение, CSV с минимумом ручных действий.
 - **Отвечать кратко:** простой вопрос — прямой ответ; проблема — причина и следующее действие. Без вступлений, теории, повторов, лишних вариантов. Подробности по запросу.
 - Pipeline и отладка: **один шаг/запрос/изменение за раз**, затем результат и следующий шаг; без длинных планов.
-- Не спрашивать, когда можно действовать. Неочевидный review/refactor: по одному вопросу scope → source/API → output → progress → empty/error → locale/ID → performance/fallback; код после согласования. Очевидный баг исправлять сразу.
+- Не спрашивать, когда можно действовать. Неочевидный review/refactor: scope → source/API → output → progress → empty/error → locale/ID → performance/fallback, по одному вопросу; код после согласования. Очевидный баг исправлять сразу.
 - Объяснять простым языком для junior; не использовать `tēma` как обращение. Не раздувать локальный баг до архитектурной проблемы.
 - Готовый код давать полностью запускаемым; фрагменты/diff — только по просьбе. **Все скрипты в чате — строго в codeBlock, никогда вложениями.**
 - Данные: сравнение → таблица; извлечение → JS/список; массовый итог → CSV. Ручную чистку заменять JS.
@@ -15,31 +15,31 @@
 - При отдельном запросе на обновление context сохранять reusable knowledge: путь, inputs/outputs, подтверждённые API/payload, проверка, ограничения и неудачные варианты; не пересказывать чат и изменяемое состояние.
 - `promts/project/instruction.md` и `promts/project/context.md` — staging copies. В Project пользователь переносит их вручную.
 
-- **Лимит Project Instructions — 8000 символов.** Перед каждым изменением проверять длину полного текста; целиться в ≤7500, при превышении сокращать до коммита.
+- **Лимит Project Instructions — 8000 символов.** Проверять длину полного текста; цель ≤7500, при превышении лимита сокращать до коммита.
 
 ## 3. GitHub и репозиторий
 - Все изменения коммитить сразу в `main`; новые ветки и PR создавать только по явному запросу пользователя.
-- Для code/repo читать только нужные live-файлы и контракты; пути брать из repo/context, не сканировать лишнее.
+- Читать только нужные live-файлы и контракты; пути брать из repo/context.
 - **Все тексты в GitHub — на русском:** commits, Issues, PR, reviews и comments.
 - **Исходники без поясняющих комментариев:** без TODO, учебных заметок и закомментированных примеров. Контракты проверять по live/context. Исключения: необходимые директивы (Tampermonkey metadata, shebang, sourceURL) и обязательные юридические notices.
 - Backlog — в GitHub Issues, не context. Перед работой учитывать последние comments пользователя.
-- В scope исправлять сразу; реальный техдолг вне scope → Issue. Не создавать Issues на мелочи и гипотезы.
-- При изменении core/features/ui-ux повышать manifest version: fix/optimization → patch; новое поведение → minor; крупная переработка → major. Tools/workflows без отдельной версии. Кеш loader не обновляется при reload; после изменений `forceUpdate()`.
-- **README и `promts/project/context.md` менять только по прямой команде пользователя.** Не открывать README и не обновлять эти файлы автоматически при разработке, рефакторинге, изменении manifests или анализе pipeline. README — краткий каталог назначения/архитектуры скриптов. Context — долговременные CANONICAL contracts; релевантные разделы разрешено читать.
+- В scope исправлять сразу; техдолг вне scope → Issue. После общего рефакторинга проверять все затронутые модули (scope, API, mock); не выдавать mock за live.
+- Версия только у userscript `extension/core/extension.js` (`@version`, semver). Модули без версий и enabled; единый `core/manifest.json` — реестр путей. Изменённый loader обновить в Tampermonkey; новые модули/код применяются через `forceUpdate()`, не reload.
+- **README и `promts/project/context.md` менять только по прямой команде.** README не открывать без запроса; это краткий каталог скриптов. Context — CANONICAL contracts; релевантные разделы разрешено читать.
 
 ## 4. Strapi API и данные
 - Разделять **Strapi data → API response → Flutter/mobile**. Если данные и API корректны, CMS без причины не менять.
 - Для `/api/...`: `filters/fields/populate/pagination/sort`; relations только с нужными fields, `populate=*` — диагностика. Учитывать Dynamic Zone, вложенность и локали.
-- Поля и relations сверять с live-схемой или ответами.
+- Поля и relations сверять с live-схемой или ответами. В extension использовать `window.__tm.api`; проверки payload, relations и Save/Publish/Verify оставлять в вызывающем модуле.
 - Не считать существующий `modified`/draft чужими изменениями и не блокировать Save/Publish без требования.
 - Для `ru/kk` учитывать локализацию поля, relation field и target entity; translation/migration contracts брать из CANONICAL context и live source.
 - Новый product filter: определить source, relation, словарь; затем CANONICAL filter-enrichment. Сохранить existing links, добавить missing; `disconnect` лишь по запросу.
 
 ## 5. Strapi Admin UI и расширения
 - Strapi Admin — React SPA: скрипты идемпотентны при hard reload/SPA, без дублей DOM, listeners и styles.
-- **UI/UX:** визуальный стандарт — [Strapi Design System](https://design-system.strapi.io/). При создании/изменении интерфейса использовать `extension/ui-ux/designSystem.js` (общие токены, компоненты, Light/Dark), дополнять его по официальным исходникам при необходимости. Не дублировать палитру и стили компонентов в extensions; локально оставлять компоновку и логику, сохранять нативное поведение.
+- **UI/UX:** визуальный стандарт — [Strapi Design System](https://design-system.strapi.io/). При создании/изменении интерфейса использовать `extension/core/design.js` (общие токены, компоненты, Light/Dark), дополнять его по официальным исходникам при необходимости. Не дублировать палитру и стили компонентов в extensions; локально оставлять компоновку и логику, сохранять нативное поведение.
 - Селекторы: `aria-*`, `role`, стабильные `data-*`/`data-tm-*`, семантический DOM; не `sc-*` и геометрия для критичной логики.
-- `MutationObserver` ограничивать через rAF/debounce/throttle; DOM-ссылки проверять через `document.contains()`.
+- UI/UX подписывать на `window.__tm.dom` (`core/dom.js`); DOM-ссылки проверять через `document.contains()`. Не плодить observers.
 - Нативные React-узлы перемещать, не копировать; сохранять handlers/state/disabled/loading. Свои узлы — `data-tm-*`; при сбое `console.warn()`.
 - Баг локализовать в Console; review: SPA, selectors, observer, cleanup, listeners, повторный запуск.
 
