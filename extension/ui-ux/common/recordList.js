@@ -748,6 +748,42 @@
         );
     }
 
+    function onRowModifiedClick(event) {
+        if (destroyed || event.defaultPrevented || event.button !== 0 ||
+            !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+
+        const context = getListContext();
+        if (!context) return;
+
+        const table = target.closest(LIST_TABLE_SELECTOR);
+        const row = target.closest('tbody tr');
+        const cell = target.closest('td');
+        if (!table || !row || !cell || row.closest('table') !== table || cell.parentElement !== row) return;
+
+        const control = target.closest(`a, button, input, textarea, select, label, summary, [role="button"], [role="link"], [role="checkbox"], [role="menuitem"], [role="combobox"], [aria-haspopup], [contenteditable]:not([contenteditable="false"]), [${BARCODES_ATTR}]`);
+        if (control && cell.contains(control)) return;
+        if (target.closest('dialog, [role="dialog"], [role="menu"], [role="listbox"]')) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+
+        const key = context.key + (getBarcodesColumn(table, context) >= 0 ? '|barcodes' : '');
+        const rowId = getRowId(row, findIdColumnIndex(table));
+        const documentId = mappingKey === key && rowId ? idToDocumentId.get(rowId) : '';
+        const href = buildEntryHref(context, documentId);
+
+        if (!href) {
+            console.warn('[record-list] Не удалось подтвердить ссылку для открытия записи в новой вкладке');
+            window.__tm?.design?.showToast?.('Ссылка на запись пока недоступна', 'warning');
+            return;
+        }
+
+        window.open(href, '_blank', 'noopener');
+    }
+
     function createRowLink(row) {
         const link = document.createElement('a');
         link.setAttribute(LINK_ATTR, '');
@@ -958,6 +994,7 @@
     function destroy() {
         destroyed = true;
         subscription?.dispose();
+        document.removeEventListener('click', onRowModifiedClick, true);
 
         clearVisualMarkers();
         clearListDecorations();
@@ -982,6 +1019,7 @@
     window[GLOBAL_KEY] = { destroy, apply: scheduleApply };
 
     ensureStyle();
+    document.addEventListener('click', onRowModifiedClick, true);
     subscription = dom.subscribe('common/recordList', apply, {
         attributes: ['class', 'style'],
         characterData: true,
