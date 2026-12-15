@@ -2,7 +2,7 @@
     'use strict';
 
     const { dom, design, api } = window.__tm ?? {};
-    const ID = 'features/translator';
+    const ID = 'features/collection/product/translator';
     if (!dom || !design || !api) {
         console.warn('[translator] Общие сервисы недоступны');
         return;

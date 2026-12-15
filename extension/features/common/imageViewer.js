@@ -2,7 +2,7 @@
     'use strict';
 
     const GLOBAL = '__tmImageLightbox';
-    const ID = 'features/imageViewer';
+    const ID = 'features/common/imageViewer';
     const ATTR = 'data-tm-image-lightbox';
     const STYLE_ID = 'tm-image-lightbox-style';
     const INTERACTIVE = 'button, a[href], input, textarea, select, label, [role="button"], [role="link"], [role="checkbox"], [contenteditable="true"]';

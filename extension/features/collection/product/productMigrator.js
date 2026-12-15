@@ -2,7 +2,7 @@
     'use strict';
 
     const { dom, design } = window.__tm ?? {};
-    const ID = 'features/productMigrator';
+    const ID = 'features/collection/product/productMigrator';
     const MIGRATOR_ATTR = 'data-tm-product-migrator';
     if (!dom || !design) {
         console.warn('[product-migrator] Общие сервисы недоступны');

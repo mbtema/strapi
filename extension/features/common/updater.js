@@ -165,7 +165,7 @@
     }
 
     ensureStyle();
-    subscription = dom.subscribe('features/updater', apply, {
+    subscription = dom.subscribe('features/common/updater', apply, {
         attributes: ['data-tm-extensions-commit', 'aria-label', 'href'],
         events: ['popstate', 'pageshow']
     });

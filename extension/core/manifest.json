@@ -16,14 +16,14 @@
     "collection/attribute.js"
   ],
   "features": [
-    "publisher.js",
-    "launcher.js",
-    "barcodeExtractor.js",
-    "updater.js",
-    "imageViewer.js",
-    "translator.js",
-    "productMigrator.js",
-    "fieldClear.js"
+    "common/publisher.js",
+    "common/launcher.js",
+    "collection/product/barcodeExtractor.js",
+    "common/updater.js",
+    "common/imageViewer.js",
+    "collection/product/translator.js",
+    "collection/product/productMigrator.js",
+    "collection/product/fieldClear.js"
   ],
   "tools": [
     "extractor/brandActiveProducts.js",
