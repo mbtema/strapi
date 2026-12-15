@@ -1,5 +1,77 @@
-(async () => {
-  'use strict';
+(function productMigrator() {
+    'use strict';
+
+    const { dom, design } = window.__tm ?? {};
+    const ID = 'features/productMigrator';
+    const MIGRATOR_ATTR = 'data-tm-product-migrator';
+    if (!dom || !design) {
+        console.warn('[product-migrator] Общие сервисы недоступны');
+        return;
+    }
+    if (dom.has(ID)) return;
+
+    let running = false;
+
+    function context() {
+        const id = decodeURIComponent(location.pathname).match(/^\/admin\/content-manager\/collection-types\/api::product\.product\/([a-z0-9]+)\/?$/i)?.[1];
+        const params = new URLSearchParams(location.search);
+        return id && !['create', 'configuration', 'configurations'].includes(id.toLowerCase()) &&
+            params.get('plugins[i18n][locale]') === 'ru' &&
+            [null, 'draft'].includes(params.get('status')) ? id : null;
+    }
+
+    function apply() {
+        const existing = [...document.querySelectorAll('[' + MIGRATOR_ATTR + ']')];
+        const actions = context() && document.querySelector('main [data-tm-entry-actions="true"]');
+        const publish = actions && [...actions.querySelectorAll(':scope > button')].find(button =>
+            /^publish$/i.test(button.textContent.trim()));
+        if (!publish) {
+            existing.forEach(node => node.remove());
+            return;
+        }
+
+        let root = existing.find(node => node.parentElement === actions);
+        existing.filter(node => node !== root).forEach(node => node.remove());
+
+        if (!root) {
+            root = document.createElement('span');
+            root.setAttribute(MIGRATOR_ATTR, '');
+            root.setAttribute('data-tm-created', 'product-migrator');
+            root.setAttribute('data-tm-ds', '');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'tm-ds-button tm-ds-button-secondary';
+            button.textContent = 'Migrator';
+            button.title = 'Перенос товара из Bitrix';
+            button.addEventListener('click', async () => {
+                if (running || !context() || !document.contains(root) || root.parentElement !== actions ||
+                    document.querySelector('main [data-tm-entry-actions="true"]') !== actions) return;
+                if (document.querySelector('[data-tm-tool-dialog][open]')) {
+                    design.showToast('Сначала закройте активное окно', 'warning');
+                    return;
+                }
+                running = true;
+                button.disabled = true;
+                button.setAttribute('aria-busy', 'true');
+                try {
+                    await migrate();
+                } catch (error) {
+                    console.warn('[product-migrator]', error);
+                    design.showToast('Не удалось запустить Product Migrator', 'error');
+                } finally {
+                    running = false;
+                    apply();
+                }
+            });
+            root.appendChild(button);
+        }
+        if (root.nextElementSibling !== publish || root.parentElement !== actions) actions.insertBefore(root, publish);
+        const button = root.querySelector('button');
+        if (button.disabled !== running) button.disabled = running;
+        if (button.getAttribute('aria-busy') !== String(running)) button.setAttribute('aria-busy', String(running));
+    }
+
+    async function migrate() {
   function productCompare() {
   const fields=['name1','name2','detail_picture','preview_picture','pictures','active','detail_text','newFrom1C'];
   const textFields=new Set(['name1','name2','detail_text']);
@@ -513,4 +585,24 @@
     if(ui?.dialog.open&&close&&report.status!=='completed')ui.finish(close);
   }
 })(productCompare(), extract);
+    }
+
+    const style = document.createElement('style');
+    style.id = 'tm-product-migrator-style';
+    style.textContent = `
+            [${MIGRATOR_ATTR}] {
+                display: inline-flex;
+                flex: 0 0 auto;
+            }
+            [${MIGRATOR_ATTR}] > button {
+                width: 128px;
+                min-width: 128px;
+                max-width: 128px;
+                height: 32px;
+                min-height: 32px;
+                white-space: nowrap;
+            }
+    `;
+    if (!document.getElementById(style.id)) document.head.appendChild(style);
+    dom.subscribe(ID, apply, { events: ['popstate', 'pageshow'] });
 })();

@@ -21,7 +21,8 @@
     "barcodeExtractor.js",
     "updater.js",
     "imageViewer.js",
-    "translator.js"
+    "translator.js",
+    "productMigrator.js"
   ],
   "tools": [
     "extractor/brandActiveProducts.js",
@@ -43,7 +44,6 @@
     "catalog/groupForward.js",
     "catalog/groupMirror.js",
     "catalog/checkNewbies.js",
-    "catalog/translateCheck.js",
-    "migrator/product.js"
+    "catalog/translateCheck.js"
   ]
 }

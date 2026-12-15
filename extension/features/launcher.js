@@ -16,8 +16,8 @@
   }, {
     root: 'workflows',
     title: 'Workflows',
-    groups: ['locale', 'sync', 'catalog', 'migrator'],
-    pathPattern: /^(?:locale|catalog|migrator|sync(?:\/(?:config|syncer))?)\/[a-z][a-zA-Z0-9-]*\.js$/
+    groups: ['locale', 'sync', 'catalog'],
+    pathPattern: /^(?:locale|catalog|sync(?:\/(?:config|syncer))?)\/[a-z][a-zA-Z0-9-]*\.js$/
   }];
   let current = null;
   let opening = false;
@@ -296,59 +296,6 @@
     }
   }
 
-  function productMigratorContext() {
-    const id = decodeURIComponent(location.pathname).match(/^\/admin\/content-manager\/collection-types\/api::product\.product\/([a-z0-9]+)\/?$/i)?.[1];
-    const params = new URLSearchParams(location.search);
-    if (!id || id === 'create' || params.get('plugins[i18n][locale]') !== 'ru' ||
-        ![null, 'draft'].includes(params.get('status'))) return '';
-    return id;
-  }
-
-  async function launchProductMigrator() {
-    const file = 'workflows/migrator/product.js';
-    const notify = (message, tone = 'warning') => window.__tm.design?.showToast?.(message, tone);
-    if (activeRuns.has(file)) {
-      notify('Product Migrator уже запущен');
-      return false;
-    }
-    if (opening || current || document.querySelector('[data-tm-tool-dialog][open]')) {
-      notify('Сначала закройте активное окно');
-      return false;
-    }
-    let handedOff = false;
-    activeRuns.add(file);
-    try {
-      const id = productMigratorContext();
-      if (!id) throw Error('Откройте существующий Product RU Draft');
-      const commit = runningCommit();
-      if (!await requestAuthorization() || !authorized()) return false;
-      const guard = () => {
-        if (!authorized() || productMigratorContext() !== id || runningCommit() !== commit ||
-            opening || current || document.querySelector('[data-tm-tool-dialog][open]')) {
-          throw Error('Контекст запуска изменился. Повторите действие.');
-        }
-      };
-      guard();
-      const manifest = await loadManifest(commit);
-      if (!manifest.workflows.some(tool => tool.file === 'migrator/product.js')) {
-        throw Error('Product Migrator отсутствует в manifest');
-      }
-      guard();
-      const code = await loadText(file, commit);
-      guard();
-      if (!managedToolCode(code, file)) throw Error('Некорректный код Product Migrator');
-      if (!executeTool(code, file)) throw Error('Не удалось запустить Product Migrator');
-      handedOff = true;
-      return true;
-    } catch (error) {
-      console.warn('[Product Migrator]', error);
-      notify(error.message || 'Не удалось запустить Product Migrator', 'error');
-      return false;
-    } finally {
-      if (!handedOff) activeRuns.delete(file);
-    }
-  }
-
   function toolButton(parent, options, tool, status, dialog, label) {
     const file = options.root + '/' + tool.file;
     const running = activeRuns.has(file);
@@ -511,5 +458,5 @@
     void openLauncher();
   }, true);
 
-  window[GLOBAL] = Object.freeze({ open: openLauncher, lock: lockAuthorization, launchProductMigrator });
+  window[GLOBAL] = Object.freeze({ open: openLauncher, lock: lockAuthorization });
 })();
