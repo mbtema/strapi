@@ -847,7 +847,10 @@
             outline:2px solid var(--tm-ds-primary600);outline-offset:-2px
         }
         :where([data-tm-ds]) .tm-ds-nav-group>.tm-ds-nav-group-icon{
-            color:var(--tm-ds-neutral600)
+            color:var(--tm-ds-primary600)
+        }
+        :where([data-tm-ds]) .tm-ds-nav-group[data-level="subgroup"]>.tm-ds-nav-group-icon{
+            color:var(--tm-ds-secondary600)
         }
         :where([data-tm-ds]) .tm-ds-nav-group>.tm-ds-nav-group-chevron{
             margin-inline-start:auto;color:var(--tm-ds-neutral600)
