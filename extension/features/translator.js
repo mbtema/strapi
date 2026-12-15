@@ -587,6 +587,10 @@
         [data-tm-translator-field][data-tm-translator-kind="input"] {
             grid-column:2;align-self:stretch
         }
+        [data-tm-translator-field][data-tm-translator-kind="input"] > .tm-ds-icon-button {
+            width:var(--tm-ds-input-height);min-width:var(--tm-ds-input-height);
+            padding:0;aspect-ratio:1
+        }
         [data-tm-translator-field][data-tm-translator-kind="editor"] {
             margin-inline-start:var(--tm-ds-space1)
         }

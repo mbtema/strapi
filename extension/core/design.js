@@ -426,6 +426,7 @@
             --tm-ds-small-size:1.2rem;
             --tm-ds-small-line:1.33;
             --tm-ds-button-height:4rem;
+            --tm-ds-input-height:calc(2.4rem + 2 * var(--tm-ds-space3) + 2px);
             --tm-ds-space0:0px;
             --tm-ds-space1:4px;
             --tm-ds-space2:8px;
@@ -504,6 +505,7 @@
                 --tm-ds-text-size:1.4rem;
                 --tm-ds-text-line:1.43;
                 --tm-ds-button-height:3.2rem;
+                --tm-ds-input-height:calc(2.2rem + 2 * var(--tm-ds-space2) + 2px);
                 --tm-ds-heading-size:1.8rem;
                 --tm-ds-icon-button-xs-padding:0.2rem;
                 --tm-ds-icon-button-padding:0.7rem;
