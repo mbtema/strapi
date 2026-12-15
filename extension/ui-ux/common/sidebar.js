@@ -81,7 +81,7 @@
         },
         {
             id: 'filters',
-            icon: 'SlidersHorizontal',
+            icon: 'Funnel',
             title: 'Фильтры',
             collapsed: false,
             subgroups: [
@@ -171,7 +171,7 @@
         },
         {
             id: 'other',
-            icon: 'GridFour',
+            icon: 'DotsThreeCircle',
             title: 'Другое',
             collapsed: false,
             uids: [
@@ -199,7 +199,7 @@
     );
 
     const COLLECTION_ICONS = {
-        'api::product.product': 'Archive',
+        'api::product.product': 'Package',
         'api::attribute.attribute': 'Stack',
         'api::category.category': 'Folder',
         'api::brand.brand': 'PriceTag',
