@@ -64,6 +64,7 @@
     function syncClear(record) {
         const hidden = clearReadOnly(record) || clearValue(record) === '';
         if (record.button.hidden !== hidden) record.button.hidden = hidden;
+        if (record.root && record.root.hidden !== hidden) record.root.hidden = hidden;
     }
 
     function removeClear(record) {
@@ -75,7 +76,7 @@
             record.control.removeEventListener('change', record.sync);
             record.anchor.removeAttribute('data-tm-product-clear-anchor');
         }
-        record.button.remove();
+        (record.root || record.button).remove();
         clearRecords.delete(record.name);
     }
 
@@ -85,7 +86,8 @@
         if (!icon) return null;
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'tm-ds-field-clear';
+        button.className = target.editor ? 'tm-ds-icon-button' : 'tm-ds-field-clear';
+        if (target.editor) button.setAttribute('data-size', 'S');
         button.setAttribute('data-tm-ds', '');
         button.setAttribute(CREATED_ATTR, 'product-clear');
         button.setAttribute('data-tm-product-clear', name);
@@ -120,7 +122,13 @@
         if (record.editor) {
             record.editor.on('change', record.sync);
             record.editor.on('optionChange', record.sync);
-            record.anchor.before(button);
+            const root = document.createElement('span');
+            root.setAttribute('data-tm-ds', '');
+            root.setAttribute('data-tm-created', 'product-clear');
+            root.setAttribute('data-tm-product-clear-editor', '');
+            root.appendChild(button);
+            record.root = root;
+            record.anchor.before(root);
         } else {
             record.control.addEventListener('input', record.sync);
             record.control.addEventListener('change', record.sync);
@@ -164,8 +172,12 @@
                 position:absolute;inset-inline-end:var(--tm-ds-space2);top:50%;
                 transform:translateY(-50%);z-index:1;
             }
-            [data-tm-product-clear="detail_text"] {
-                margin-inline-end:var(--tm-ds-space1);
+            [data-tm-product-clear-editor] {
+                display:inline-flex;align-items:stretch;justify-content:center;
+                flex:0 0 auto;margin-inline-end:var(--tm-ds-space1);
+            }
+            [data-tm-product-clear-editor][hidden] {
+                display:none;
             }
     `;
     if (!document.getElementById(style.id)) document.head.appendChild(style);
