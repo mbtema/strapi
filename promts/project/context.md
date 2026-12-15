@@ -830,11 +830,11 @@ Source of truth для физического порядка — `layouts.edit`.
 
 `promts/translator/full.md` — полный source of truth для production RU → KK translation rules. Он хранит подробные правила, глоссарий, приоритеты и самопроверку без искусственного ограничения длины.
 
-`promts/translator/compressed.md` — поведенчески эквивалентная версия тех же правил для ChatGPT Project Instructions с лимитом 8000 символов. Сжатие должно убирать объяснения и примеры, а не переводческие правила или их приоритет.
+`promts/translator/compressed.md` — предназначен для поведенчески эквивалентной версии правил для ChatGPT Project Instructions с лимитом 8000 символов. Сжатие убирает объяснения и примеры, а не правила или приоритеты. После обновления full.md 2026-12-15 compressed.md не синхронизирован: в live-файле старые соответствия помады, роскошного, интенсивного и звучания аромата. До сверки не считать эквивалентным. CMS Translator использует только full.md.
 
 `promts/translator/extractor.md` — отдельный audit prompt: анализирует review-таблицы/историю, агрегирует evidence и предлагает только подтверждённые ADD/STRENGTHEN изменения перед merge. Самостоятельно production-терминологию не меняет.
 
-Translator сам определяет тип входа `EMPTY`, `PLAIN_TEXT`, `HTML`, `IMAGE`.
+Общий промпт предусматривает режимы `EMPTY`, `PLAIN_TEXT`, `HTML`, `IMAGE`. CMS Translator работает только с текстовыми полями и HTML, не передаёт изображения и не подключает инструменты.
 
 Устойчивые принципы:
 - пустой/whitespace-only input не требует пояснений;
@@ -842,9 +842,79 @@ Translator сам определяет тип входа `EMPTY`, `PLAIN_TEXT`, 
 - бренды, product/collection/technology names, латиница, SKU, URL, единицы и технические конструкции защищаются;
 - в HTML переводится только разрешённый текст; structure/tags/attributes/CSS/classes/links сохраняются;
 - конкретные ингредиенты/ноты нельзя подменять похожими и нельзя примирять противоречащие исходные данные внешним знанием;
-- для парфюмерии закреплено: `туалетная вода → иіссу`, `духи → әтір`, `парфюм → парфюм` как тип/концентрация, `парфюмированная вода → парфюмделген су`, `парфюмерная вода → парфюмерлік су`;
+- для парфюмерии закреплено: `туалетная вода → иіссу`, `духи → әтір`, `парфюм → парфюм` (включая описательный контекст), `парфюмированная вода → парфюмделген су`, `парфюмерная вода → парфюмерлік су`;
 - уровни пирамиды: `верхние → жоғарғы`, `сердечные/средние → жүрек`, `базовые/нижние → базалық`; плоский список нот нельзя самостоятельно превращать в пирамиду;
 - повторно подтверждённые review-правила включают `свежесть → балғындық`, perfume `пряный/пикантный характер → татымды`, perfume `кожа → былғары`, `имбирь → зімбір`, `мята → жалбыз`; кедр не подменяется другим хвойным деревом; `парфюмер-создатель → хош иістерін жасаушы парфюмер`; `точечное нанесение → терінің қалаған жеріне дәл жағу`.
+
+
+- Словарь 2026-12-15 (61 строка, 59 уникальных соответствий) интегрирован в full.md, коммиты b0b696d и 4c09e1b. При явном обновлении утверждённого словаря заменять конфликтующие правила, примеры и самопроверку, а не дописывать параллельные варианты. Помада → далап; роскошный → сәнді; интенсивный → қарқынды (насыщенный → қанық); звучание аромата → хош иістің сипаты (раскрытие → хош иістің ашылуы); послевкусие аромата → кейінгі әсер; ольфакторная семья → жұпар иістер тобы. Остальные соответствия брать из live full.md. Проверка терминов в файле выполнена, сравнительная языковая оценка всех новых терминов через API не подтверждена.
+- Стиль: естественный казахский носителя с экспертизой beauty, без калек и канцеляризмов; короткие поля лаконичны без потери смысла, описания плавные и экспертные. Бьюти-заимствования грамматически адаптировать (пэдтер, топпері, шиммерлі); оригинальные бренды/линейки/INCI (VIVIENNE SABÓ, Sodium DNA, Oligopeptide-1) не менять. Конкретные правила выше общих.
+
+## CANONICAL — CMS Translator (RU → KK)
+
+`extension/features/translator.js`, manifest features, DOM ID `features/translator`, общие `window.__tm.dom/design/api`. Отдельный core/userscript не нужен. Не путать с catalog/translateCheck (read-only аудит). Прямой browser → OpenAI принят как временное решение без n8n/прокси; при масштабировании пересмотреть секреты и централизованный контроль.
+
+- Scope: существующая Product KK Draft, status=draft или отсутствует; не create/configuration и не Published; только name1, name2, detail_text. Отдельная кнопка Earth справа от каждого поля (общая design.js, оригинальная Strapi Earth SVG), для Markdown рядом с Preview/Markdown mode; input grid сужает поле, нативный DOM не клонируется. Read-only/preview и активный запрос отключают соответствующую кнопку. Общий dom scheduler, SPA cleanup, проверка живых DOM-ссылок. Нет Translate All, автоматического Save/Publish или создания KK.
+- Source: `GET /content-manager/collection-types/api::product.product/<documentId>?locale=ru&status=draft` через core/api. Проверить response.data, тот же documentId, locale=ru, publishedAt=null, наличие строкового поля. RU null/empty/whitespace → toast, без вызова OpenAI. KK target строго пустая строка (даже пробелы считаются заполненным полем): toast «Перед переводом очистите поле». Проверки target, URL, identity, readOnly до запроса и перед вставкой; при заполнении/смене карточки во время работы результат не вставлять. Исходник из сохранённого RU Draft, не несохранённой RU формы.
+- name1/name2: native HTMLInputElement.value setter + bubbling input event; переводы строк с соседними пробелами сворачиваются в пробел, trim, затем проверка совпадения. Live Console показала, что нативный input удаляет newline, вызывая ложную ошибку сравнения. detail_text: field hint + CodeMirror wrapper, `.CodeMirror.getValue/setValue/getOption('readOnly')`, CRLF normalization при сравнении; не подменять DOM редактора. Strapi 5.20.0 Markdown editor передаёт CodeMirror change в React. HTML теги сравниваются строково в том же порядке; изменённый тег/атрибут или пустой ответ блокирует вставку. Это структурная, не языковая защита; даже разрешённый промптом перевод атрибутов может быть отклонён валидатором. Менеджер проверяет результат и вручную Save/Publish.
+- Auth: отдельный native dialog Translator Authorization. Ключ вводит сотрудник; после завершённого ответа OpenAI сохраняется в localStorage `tm-translator-openai-key`, до этого candidate в памяти. 401 удаляет отклонённый ключ, 429 и другие ошибки не требуют нового. Не логировать ключ/Authorization, не помещать секрет в GitHub, prompt, context, CSV. Прямой клиентский ключ доступен JS/DevTools, может быть скопирован за пределы корпоративной сети; закрытая CMS не защищает OpenAI credential. Для постоянного решения серверная авторизация/прокси; минимум прав, индивидуальные отзываемые ключи, срок/бюджет, IP allowlist при подтверждённой доступности.
+- OpenAI и raw GitHub — прямой fetch credentials:omit, redirect:error; Strapi JWT не передаётся. Chrome Console и рабочий Translator подтвердили CORS. Prompt timeout 30s, API timeout 120s.
+- Prompt loader: один ленивый promise на runtime вкладки, `https://raw.githubusercontent.com/mbtema/strapi/<commit>/promts/translator/full.md`, commit из `data-tm-extensions-commit`, 40 hex. При ошибке promise сбрасывается. После изменения full.md в main каждый менеджер выполняет forceUpdate()/Updater; простой reload не гарантирует новый snapshot. Следующий перевод использует новый prompt, менять OpenAI UI, key или cache key не нужно. Не менять loader ради обновления инструкции.
+
+### Подтверждённый OpenAI payload
+
+`POST https://api.openai.com/v1/responses`, Authorization: Bearer <key>, Content-Type: application/json. Независимые запросы без previous_response_id, tools, stream, background. Модель/рассуждения задаёт JS, не ключ; service_tier не указан (наследуется настройка проекта).
+
+```js
+{
+  model: "gpt-6-luna",
+  store: false,
+  reasoning: { effort: "low" },
+  text: { verbosity: "low" },
+  prompt_cache_key: "monamie-translator",
+  prompt_cache_options: { mode: "explicit" },
+  input: [
+    { role: "developer", content: [{
+      type: "input_text",
+      text: fullPrompt,
+      prompt_cache_breakpoint: { mode: "explicit" }
+    }] },
+    { role: "user", content: source }
+  ]
+}
+```
+
+Проверка response.ok, data.status=completed, !data.error, output array. Собирать только output[type=message].content[type=output_text].text, не reasoning items; затем structural validation и вставка. usage логируется через console.info('[translator]', field, data.usage). store:false не сохраняет response для последующего retrieval, но не означает Zero Data Retention и не отключает usage analytics/cache.
+
+### CANONICAL — кеширование и очередь
+
+- OpenAI кеширует совпадающий prefix до breakpoint: стабильный developer input первым, изменяемый RU user input после границы. Полный prompt отправляется каждый раз (не cache ID), переменный текст не записывается в кеш. Одна граница в конце full.md: новая инструкция не использует старый кеш даже с тем же prompt_cache_key. Cache hit не гарантирован, вывод генерируется заново. Не заменять developer input на top-level instructions без проверки cache contract.
+- Для Luna минимальный cacheable prefix 1024 visible input tokens, default TTL 30m — минимальная длительность, не точный срок удаления. TTL 12h поддерживается по актуальной документации Responses, дороже запись, чтение по тому же тарифу; проверять доступность и экономику. Пока оставлять 30m. Локальный warm window 25 мин после записи, 1 мин при cache hit в холодном состоянии; эвристика очереди, не серверный TTL. Cold: 1 in-flight; warm для того же ключа: максимум 3 in-flight на вкладку. Не глобальный limiter для менеджеров. 429 или отсутствие hit сбрасывает warm.
+- Live прежний full.md: write 8471 токен, повторные запросы cached_tokens=8471/cache_write_tokens=0. После обновления словаря прирост aggregate write +9320 согласуется с новой границей, но точный размер актуального prompt подтверждать отдельным usage или input token count, не агрегатом. Исторический срез 15.12.2026: 318521 read / 348145 input = 91,5%, read/write=12,08. Это подтверждение подхода, не текущие метрики.
+- local promptPromise и серверный кеш различны. Кеш экономит деньги и время, но не TPM. Auth header не часть оплачиваемого prompt. Cache miss: сверить модель, snapshot, breakpoint, cache key, TTL, usage.
+
+### CANONICAL — 429 и диагностика
+
+429 может означать токенный/запросный rate limit или бюджет/кредиты; проверять error.code/message и Limits/Billing, не заменять ключ без 401. Код читает Retry-After-Ms, Retry-After (секунды/HTTP-date), затем интервалы try again in / retry after / retry in в message; при отсутствии данных локальная пауза 30 мин (не обещание восстановления). Billing codes сверять с live handleRateLimit и response; не считать любой 429 rate_limit_exceeded. Browser CORS может скрыть Retry-After headers, DevTools видит больше, чем fetch. Пауза `tm-translator-rate-limit:gpt-6-luna` в localStorage до until, проверяется до source read и перед send, queued jobs не отправляются; in-flight могут завершиться. Автоповторов нет. После подтверждённого увеличения лимита/пополнения допустимо удалить этот storage key и перезагрузить вкладку (очистить in-memory pause); не обходить действующий лимит.
+
+HISTORICAL 15.12.2026: Free tier дал две 429 по токенам (Analytics API Errors 06:05/06:09 UTC). Header limit=100000 tokens, remaining=4514, Retry-After≈106791s; не выводить конкретный дневной/месячный bucket без error body. После покупки кредитов и перехода Build пользователь подтвердил корректную работу. UI тогда показывал Build 2M TPM/5000 RPM. Текущая документация Luna уже указывает Free как неподдерживаемый; не переносить исторические UI-лимиты и остатки средств как актуальные. Диагностика: 429 → Network response/headers → Analytics errors/rate limits → project/organization Limits и Billing; вставка → Console/Strapi DOM. Mock не равно live; подтверждены исправление newline, CodeMirror и работа после перехода Build, не все крайние сценарии.
+
+## CANONICAL — OpenAI API: модель, параметры, стоимость
+
+Срез официальных документов 15.12.2026; перед изменениями повторно проверять:
+- [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna): эффективная модель для повторяемых массовых задач, context 1 050 000, max output 128 000, cutoff 18.05.2026; text input/output, image input only, нет audio/video. Responses и Chat Completions; Batch — async транспорт (REST `/v1/batches`, не обычный перевод на /v1/batch). Нет fine-tuning. Streaming, structured outputs, function calling; Chat Completions function calling только reasoning_effort=none. Responses поддерживает встроенные tools, но Translator их не использует; генерация изображения через отдельный tool/model, не прямой image output Luna.
+- [Reasoning](https://developers.openai.com/api/docs/guides/reasoning): effort none/low/medium(default)/high/xhigh/max. low не отрезает инструкцию; больший effort может улучшить сложный контекст, но не гарантирует качество, может увеличить latency и оплачиваемые output reasoning tokens. Verbosity — подробность, не глубина рассуждений. Текущий low/low не менять без команды. EXPERIMENT: сравнить low/medium/high на одинаковых RU текстах, full.md и service tier; глоссарий, грамматика, пропуски/добавления, Latin/HTML, output/reasoning tokens, latency, cost. Новый effort не утверждён.
+- [Pricing](https://developers.openai.com/api/docs/pricing): Standard USD/1M токенов Luna: ordinary input 0,10; cached 0,01; write 30m 0,125; write 12h 0,25; output 0,50 (включая reasoning). Для input >272K ко всему запросу 2× input/cache, 1,5× output; regional premium 10% где доступен. Flex/Batch 0,5× Standard, Fast 2× применимого тарифа. Тарифы документации, не гарантия будущих цен/счёта.
+- [Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching), [Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create): input_tokens_details.cached_tokens, cache_write_tokens, cache_write_tokens_details.ttl_30m_tokens/ttl_12h_tokens. Ordinary input = input_tokens − cached_tokens − cache_write_tokens. Standard cost = (ordinary×0,10 + cached×0,01 + write30m×0,125 + write12h×0,25 + output×0,50)/1e6. Не суммировать input повторно, write rate не дополнительная плата поверх ordinary. Cache hit rate = cached/input, reads/write = cached/write (токены, не запросы). 12h сравнить с повторными записями 30m, не включать без данных.
+- [Rate limits](https://developers.openai.com/api/docs/guides/rate-limits), [Batch](https://developers.openai.com/api/docs/guides/batch): Build 5K RPM/2M TPM/20M batch queue tokens, Launch 10K/10M/1B, Grow 30K/180M/15B (срез docs). Batch queue limit не обычный дневной токенный лимит. Project limits могут быть ниже organization. Теоретическая пропускная способность min(RPM, floor(TPM/estimated tokens per request)), не обещание скорости. Batch: JSONL custom_id, файл и /v1/batches, окно 24h, отдельная очередь, до 50K requests/200 MB input; EXPERIMENT для массового перевода, не текущий Translator. Сравнить с кешированным Standard, не обещать дополнительную экономию автоматически.
+
+### OpenAI Platform: operational workflow
+
+- Organization → Projects → API Keys: организация — кредиты, usage tier, общий бюджет; проект — доступные модели, TPM/RPM, Allowed/Default service tiers; ключ — права, expiry, индивидуальный hard spend limit. Скрипт — endpoint, model, prompt, effort, verbosity, store, cache. Restricted (только Responses write при наличии) не снижает производительность разрешённых операций. Permissions и модели сверять в UI. Standard для интерактивного перевода; Flex дешевле с возможными задержками/недоступностью, Fast дороже. Allowed tiers — разрешённые, Default — наследуемый; не путать service tier с Usage tier Build/Launch/Grow.
+- Billing balance ≠ monthly spend limit ≠ hard enforcement. UI организации hard limit блокирует новые запросы 429 после порога с возможным overshoot; без enforcement лишь мониторинг. Аналогично ключ может иметь hard limit; project budget не считать hard limit без подтверждения UI. Auto-reload выключен в принятом временном подходе; оплату/бюджеты не менять без команды. Spend alerts — уведомления владельцам и optional recipients; Email Subject Prefix — тема письма, не email. Оставлять резерв на задержку блокировки. Не хранить баланс, email или срок ключа в context.
+- Analytics: Usage — calls, input/output и составляющие input; Prompt caching — cached/input, reads/writes, TTL; Spend — затраты по project/key/model/line item; Rate limits — последнее/пиковое TPM %, время на лимите, отклонения tokens/requests; API Errors — HTTP status, key, model, время UTC (Алматы UTC+5); «100% ошибок ключа» в top offenders — доля всех ошибок, не failure rate. Service Health — uptime, requests/s, latency, TTFT, output tokens/s; смотреть Responses, не Chat Completions. Uptime 100% не исключает 429 и локальные баги. Общий статус https://status.openai.com/.
+- Сравнивать одинаковые проект, модель, ключ и период; cost per field = расходы / успешные переводы (отдельно тесты/ошибки), cost per product по реально переведённым полям. UI округляет центы и может отставать; не экстраполировать точную цену по скриншоту. Ориентиры проекта, не нормы OpenAI: read share ≥90% для коротких полей, read/write ≥10, peak TPM <80%, нет новых 429/ошибок; длинный user input естественно снижает долю cache. Проверять latency/качество вместе с cost.
+- Playground/Responses — сравнение prompt/model/effort без изменения production JS, вызовы оплачиваются. Изменения Playground сами не меняют payload скрипта. Logs — диагностика сохранённых запросов, не предполагать доступность полного response при store:false. Batches — массовый async workflow. Остальные разделы по задаче. API settings/permissions и error codes сверять по live UI/docs.
 
 
 ---
