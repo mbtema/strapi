@@ -82,7 +82,7 @@
 
     function createClear(name, target, href) {
         const design = window.__tm?.design;
-        const icon = design?.createIcon('Cross');
+        const icon = design?.createIcon('Cross', target.editor ? 20 : 16);
         if (!icon) return null;
         const button = document.createElement('button');
         button.type = 'button';

@@ -109,8 +109,8 @@
                 background: transparent;
             }
             [${ITEM}] button svg {
-                width: 2rem;
-                height: 2rem;
+                width: var(--tm-ds-icon-mini-size);
+                height: var(--tm-ds-icon-mini-size);
             }
             [${ITEM}] button[aria-busy="true"] svg {
                 animation: tm-force-update-spin 1s linear infinite;
@@ -143,7 +143,7 @@
             button = document.createElement('button');
             button.type = 'button';
             button.className = 'tm-ds-icon-button';
-            const icon = design.createIcon('OutlineRefresh');
+            const icon = design.createIcon('OutlineRefresh', 20);
             if (!icon) {
                 console.warn('[forceUpdate] Иконка недоступна');
                 return;

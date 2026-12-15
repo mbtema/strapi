@@ -466,7 +466,7 @@
         const state = String(busy);
         if (record.button.getAttribute('aria-busy') !== state) {
             record.button.setAttribute('aria-busy', state);
-            const icon = design.createIcon(busy ? 'OutlineRefresh' : 'Earth');
+            const icon = design.createIcon(busy ? 'OutlineRefresh' : 'Earth', 20);
             if (icon) record.button.replaceChildren(icon);
         }
     }

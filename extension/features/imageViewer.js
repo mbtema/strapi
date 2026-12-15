@@ -145,7 +145,7 @@
         closeButton.setAttribute('aria-label', 'Закрыть');
         closeButton.title = 'Закрыть (Esc)';
         closeButton.autofocus = true;
-        const icon = design.createIcon('Cross');
+        const icon = design.createIcon('Cross', 20);
         if (icon) closeButton.appendChild(icon);
         else closeButton.textContent = 'Закрыть';
         const stage = document.createElement('section');

@@ -349,8 +349,8 @@
                 position: absolute;
                 inset: 50% auto auto 50%;
                 transform: translate(-50%, -50%);
-                width: 2rem;
-                height: 2rem;
+                width: var(--tm-ds-icon-mini-size);
+                height: var(--tm-ds-icon-mini-size);
                 color: inherit;
             }
 
@@ -744,7 +744,7 @@
             const native = nativeIcons[0];
             let icon = link.querySelector(`:scope > [${GLOBAL_ICON_ATTR}]`);
             if (!icon || icon.getAttribute(GLOBAL_ICON_ATTR) !== name) {
-                const next = designSystem.createIcon(name);
+                const next = designSystem.createIcon(name, 20);
                 if (!next) {
                     console.warn('[sidebar] Design System icon not found: ' + name);
                     continue;
