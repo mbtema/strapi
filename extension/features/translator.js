@@ -15,6 +15,8 @@
     const MODEL = 'gpt-6-luna';
     const CACHE_KEY = 'monamie-translator';
     const LIMIT = 3;
+    const RATE_STORAGE = 'tm-translator-rate-limit:' + MODEL;
+    const FALLBACK_DELAY = 30 * 60 * 1000;
     const mounted = new Map();
     const running = new Set();
     const queue = [];
@@ -24,6 +26,7 @@
     let candidateKey = null;
     let warmKey = null;
     let warmUntil = 0;
+    let ratePause = null;
 
     function context() {
         const path = decodeURIComponent(location.pathname);
@@ -270,8 +273,69 @@
         return translated;
     }
 
+    function retryDelay(response, message, now = Date.now()) {
+        const milliseconds = response.headers?.get('Retry-After-Ms');
+        if (milliseconds !== null && milliseconds !== undefined &&
+            /^\d+(?:\.\d+)?$/.test(milliseconds) && Number(milliseconds) > 0) {
+            return Math.ceil(Number(milliseconds));
+        }
+        const seconds = response.headers?.get('Retry-After');
+        if (seconds) {
+            if (/^\d+(?:\.\d+)?$/.test(seconds)) return Math.ceil(Number(seconds) * 1000);
+            const date = Date.parse(seconds);
+            if (Number.isFinite(date) && date > now) return date - now;
+        }
+        const duration = String(message ?? '').match(/(?:try again in|retry after|retry in)\s+((?:\d+(?:\.\d+)?\s*(?:milliseconds?|seconds?|minutes?|hours?|days?|ms|[dhms])\s*)+)/i)?.[1];
+        if (!duration) return null;
+        const units = { d:86400000, h:3600000, m:60000, s:1000, ms:1 };
+        let total = 0;
+        for (const part of duration.matchAll(/(\d+(?:\.\d+)?)\s*(milliseconds?|seconds?|minutes?|hours?|days?|ms|[dhms])/gi)) {
+            const unit = part[2].toLowerCase();
+            const key = unit.startsWith('millisecond') ? 'ms' : unit.length > 2 ? unit[0] : unit;
+            total += Number(part[1]) * units[key];
+        }
+        return Number.isFinite(total) && total > 0 ? Math.ceil(total) : null;
+    }
+
+    function activeRatePause() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(RATE_STORAGE) || 'null');
+            if (Number.isFinite(saved?.until) && saved.until > (ratePause?.until || 0)) ratePause = saved;
+        } catch (_) {}
+        return ratePause?.until > Date.now() ? ratePause : null;
+    }
+
+    function rateMessage(pause) {
+        const time = new Date(pause.until).toLocaleString('ru-RU');
+        if (pause.billing) return 'Лимит расходов или квота OpenAI исчерпаны. Проверьте Limits и Billing. Повторная попытка доступна после ' + time + '.';
+        if (!pause.confirmed) return 'Лимит OpenAI превышен. Срок восстановления не указан. Следующая попытка не ранее ' + time + '.';
+        return 'Лимит OpenAI превышен. Повторите перевод после ' + time + '.';
+    }
+
+    function assertRateAvailable() {
+        const pause = activeRatePause();
+        if (pause) throw Error(rateMessage(pause));
+    }
+
+    async function handleRateLimit(response) {
+        let error = {};
+        try { error = (await response.json())?.error || {}; } catch (_) {}
+        const billing = ['insufficient_quota', 'credit_balance_exhausted', 'organization_usage_limit_exceeded',
+            'api_key_spend_limit_exceeded', 'project_spend_limit_exceeded', 'billing_hard_limit_reached'].includes(error.code);
+        const delay = retryDelay(response, error.message);
+        const now = Date.now();
+        const until = now + Math.max(1000, delay ?? FALLBACK_DELAY);
+        const previous = activeRatePause();
+        ratePause = previous && previous.until > until ? previous : { until, confirmed: delay !== null, billing };
+        try { localStorage.setItem(RATE_STORAGE, JSON.stringify(ratePause)); } catch (_) {}
+        warmUntil = 0;
+        console.warn('[translator] HTTP 429', { code: error.code || null, retryAfterMs: delay, blockedUntil: ratePause.until });
+        throw Error(rateMessage(ratePause));
+    }
+
     async function send(job) {
         assertTarget(job.record);
+        assertRateAvailable();
         if (currentKey() !== job.key) throw Error('API-ключ изменился. Повторите перевод.');
 
         const response = await fetch('https://api.openai.com/v1/responses', {
@@ -308,7 +372,7 @@
             invalidateKey(job.key);
             throw Error('API-ключ отклонён. При следующем переводе введите новый ключ.');
         }
-        if (response.status === 429) throw Error('Лимит OpenAI исчерпан или превышена частота запросов.');
+        if (response.status === 429) return handleRateLimit(response);
         if (!response.ok) throw Error('Ошибка OpenAI: HTTP ' + response.status);
 
         const data = await response.json();
@@ -388,9 +452,11 @@
         }
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
         if (!setter) throw Error('Не удалось определить способ заполнения поля.');
-        setter.call(record.control, value);
+        const normalized = value.replace(/[ \t]*(?:\r\n|\r|\n)+[ \t]*/g, ' ').trim();
+        if (!normalized) throw Error('OpenAI вернул пустой перевод.');
+        setter.call(record.control, normalized);
         record.control.dispatchEvent(new Event('input', { bubbles: true }));
-        if (record.control.value !== value) throw Error('Strapi не принял значение поля.');
+        if (record.control.value !== normalized) throw Error('Strapi не принял значение поля.');
     }
 
     function updateButton(record) {
@@ -409,6 +475,7 @@
         if (running.has(record.lock)) return;
         try {
             assertTarget(record);
+            assertRateAvailable();
         } catch (error) {
             notify(error.message);
             return;
