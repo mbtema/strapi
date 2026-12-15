@@ -165,7 +165,7 @@
     }
 
     ensureStyle();
-    subscription = dom.subscribe('features/forceUpdate', apply, {
+    subscription = dom.subscribe('features/updater', apply, {
         attributes: ['data-tm-extensions-commit', 'aria-label', 'href'],
         events: ['popstate', 'pageshow']
     });

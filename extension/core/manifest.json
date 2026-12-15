@@ -19,7 +19,7 @@
     "publisher.js",
     "launcher.js",
     "barcodeExtractor.js",
-    "forceUpdate.js",
+    "updater.js",
     "imageLightbox.js"
   ],
   "tools": [
