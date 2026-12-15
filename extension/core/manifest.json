@@ -20,7 +20,8 @@
     "launcher.js",
     "barcodeExtractor.js",
     "updater.js",
-    "imageViewer.js"
+    "imageViewer.js",
+    "translator.js"
   ],
   "tools": [
     "extractor/brandActiveProducts.js",
