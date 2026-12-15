@@ -41,6 +41,7 @@
 - Селекторы: `aria-*`, `role`, стабильные `data-*`/`data-tm-*`, семантический DOM; не `sc-*` и геометрия для критичной логики.
 - UI/UX подписывать на `window.__tm.dom` (`core/dom.js`); DOM-ссылки проверять через `document.contains()`. Не плодить observers.
 - Нативные React-узлы перемещать, не копировать; сохранять handlers/state/disabled/loading. Свои узлы — `data-tm-*`; при сбое `console.warn()`.
+- Кнопки запуска workflows в карточках используют общий Launcher: авторизация, registry, snapshot и run-lock без обхода.
 - Баг локализовать в Console; review: SPA, selectors, observer, cleanup, listeners, повторный запуск.
 
 ## 6. Browser, DevTools и внутренние запросы
