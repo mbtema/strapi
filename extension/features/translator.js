@@ -45,25 +45,62 @@
     function field(name) {
         const main = document.querySelector('main');
         if (!main) return null;
-        const controls = [...main.querySelectorAll(
-            'input[name="' + name + '"], textarea[name="' + name + '"], input[id="' + name + '"], textarea[id="' + name + '"]'
-        )].filter(node => node instanceof HTMLTextAreaElement ||
-            (node instanceof HTMLInputElement && node.type === 'text'));
+
+        if (name === 'detail_text') {
+            const hints = [...main.querySelectorAll('p[id$="-hint"]')]
+                .filter(node => node.textContent.trim() === name);
+            if (hints.length !== 1) return null;
+            const group = hints[0].parentElement;
+            const labels = [...group.querySelectorAll(':scope > label')];
+            const wrappers = [...group.querySelectorAll('.CodeMirror')];
+            if (labels.length !== 1 || wrappers.length !== 1) return null;
+            const control = wrappers[0];
+            const editor = control.CodeMirror;
+            if (!editor || typeof editor.getValue !== 'function' ||
+                typeof editor.setValue !== 'function' || typeof editor.getOption !== 'function') return null;
+
+            const toggles = [...group.querySelectorAll('button')]
+                .filter(node => /^(Preview mode|Markdown mode)$/i.test(node.textContent.trim()));
+            if (toggles.length !== 1) return null;
+            const anchor = toggles[0];
+            return { control, editor, label: labels[0], anchor, group, kind: 'editor' };
+        }
+
+        const controls = [...main.querySelectorAll('input[name="' + name + '"]')]
+            .filter(node => node instanceof HTMLInputElement && node.type === 'text');
         if (controls.length !== 1) return null;
         const control = controls[0];
         const labels = [...(control.labels ?? [])].filter(label => main.contains(label));
         if (labels.length !== 1) return null;
-        return { control, label: labels[0] };
+        const label = labels[0];
+        const anchor = control.parentElement;
+        const group = label.parentElement;
+        if (!anchor || anchor.parentElement !== group) return null;
+        return { control, label, anchor, group, kind: 'input' };
+    }
+
+    function sameTarget(record, target) {
+        return Boolean(target && target.control === record.control && target.editor === record.editor &&
+            target.label === record.label && target.anchor === record.anchor && target.group === record.group);
+    }
+
+    function isReadOnly(record) {
+        if (record.kind === 'editor') return Boolean(record.editor.getOption('readOnly'));
+        return record.control.disabled || record.control.readOnly ||
+            record.control.getAttribute('aria-disabled') === 'true';
+    }
+
+    function getValue(record) {
+        return record.kind === 'editor' ? record.editor.getValue() : record.control.value;
     }
 
     function assertTarget(record, afterResponse = false) {
         const target = field(record.name);
         if (context()?.href !== record.context.href || !document.contains(record.root) ||
-            target?.control !== record.control || target.label !== record.label ||
-            record.control.disabled || record.control.readOnly) {
+            !sameTarget(record, target) || isReadOnly(record)) {
             throw Error('Карточка или поле изменились. Повторите перевод.');
         }
-        if (record.control.value !== '') {
+        if (getValue(record) !== '') {
             throw Error(afterResponse ? 'Поле было заполнено во время перевода. Результат не вставлен.' :
                 'Перед переводом очистите поле.');
         }
@@ -342,24 +379,28 @@
 
     function insert(record, value) {
         assertTarget(record, true);
-        const control = record.control;
-        const prototype = control instanceof HTMLTextAreaElement
-            ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+        if (record.kind === 'editor') {
+            record.editor.setValue(value);
+            if (record.editor.getValue() !== value.replace(/\r\n?/g, '\n')) {
+                throw Error('Strapi не принял значение редактора.');
+            }
+            return;
+        }
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
         if (!setter) throw Error('Не удалось определить способ заполнения поля.');
-        setter.call(control, value);
-        control.dispatchEvent(new Event('input', { bubbles: true }));
-        if (control.value !== value) throw Error('Strapi не принял значение поля.');
+        setter.call(record.control, value);
+        record.control.dispatchEvent(new Event('input', { bubbles: true }));
+        if (record.control.value !== value) throw Error('Strapi не принял значение поля.');
     }
 
     function updateButton(record) {
         const busy = running.has(record.lock);
-        const disabled = busy || record.control.disabled || record.control.readOnly;
+        const disabled = busy || isReadOnly(record);
         if (record.button.disabled !== disabled) record.button.disabled = disabled;
         const state = String(busy);
         if (record.button.getAttribute('aria-busy') !== state) {
             record.button.setAttribute('aria-busy', state);
-            const icon = design.createIcon(busy ? 'OutlineRefresh' : 'Globe');
+            const icon = design.createIcon(busy ? 'OutlineRefresh' : 'Earth');
             if (icon) record.button.replaceChildren(icon);
         }
     }
@@ -399,44 +440,55 @@
         const root = element('span');
         root.setAttribute('data-tm-translator-field', name);
         root.setAttribute('data-tm-created', 'translator');
+        root.setAttribute('data-tm-translator-kind', target.kind);
         root.setAttribute('data-tm-ds', '');
         const button = element('button', 'tm-ds-icon-button');
         button.type = 'button';
-        button.setAttribute('data-size', 'XS');
+        button.setAttribute('data-size', 'S');
         button.title = 'Перевести с русского на казахский';
         button.setAttribute('aria-label', button.title + ': ' + name);
         root.append(button);
         const record = {
             name, context: entry, root, button,
-            control: target.control, label: target.label,
+            ...target,
             lock: entry.href + '#' + name
         };
         button.addEventListener('click', event => {
             event.preventDefault();
             void run(record);
         });
-        target.label.after(root);
+        if (target.kind === 'input') {
+            target.group.setAttribute('data-tm-translator-input-row', '');
+            target.anchor.setAttribute('data-tm-translator-input-box', '');
+        }
+        target.anchor.after(root);
         updateButton(record);
         return record;
     }
 
+    function removeRecord(record) {
+        record.root.remove();
+        if (record.kind === 'input') {
+            record.group.removeAttribute('data-tm-translator-input-row');
+            record.anchor.removeAttribute('data-tm-translator-input-box');
+        }
+        mounted.delete(record.name);
+    }
+
     function apply() {
         const entry = context();
-        for (const [name, record] of mounted) {
+        for (const record of mounted.values()) {
             if (entry?.href !== record.context.href || !document.contains(record.root) ||
                 !document.contains(record.control) || !document.contains(record.label)) {
-                record.root.remove();
-                mounted.delete(name);
+                removeRecord(record);
             }
         }
         if (!entry) return;
         for (const name of FIELDS) {
             const target = field(name);
             let record = mounted.get(name);
-            if (record && (!target || record.control !== target.control || record.label !== target.label ||
-                record.label.nextElementSibling !== record.root)) {
-                record.root.remove();
-                mounted.delete(name);
+            if (record && (!sameTarget(record, target) || record.anchor.nextElementSibling !== record.root)) {
+                removeRecord(record);
                 record = null;
             }
             if (!target) continue;
@@ -452,9 +504,24 @@
     const style = element('style');
     style.id = 'tm-translator-style';
     style.textContent = `
+        [data-tm-translator-input-row] {
+            display:grid!important;grid-template-columns:minmax(0,1fr) auto;
+            column-gap:var(--tm-ds-space1);align-items:center
+        }
+        [data-tm-translator-input-row] > :not([data-tm-translator-input-box]):not([data-tm-translator-field]) {
+            grid-column:1 / -1
+        }
+        [data-tm-translator-input-row] > [data-tm-translator-input-box] {
+            grid-column:1;min-width:0
+        }
         [data-tm-translator-field] {
-            display:inline-flex;align-items:center;vertical-align:middle;
-            margin-inline-start:var(--tm-ds-space1);flex:0 0 auto
+            display:inline-flex;align-items:stretch;justify-content:center;flex:0 0 auto
+        }
+        [data-tm-translator-field][data-tm-translator-kind="input"] {
+            grid-column:2;align-self:stretch
+        }
+        [data-tm-translator-field][data-tm-translator-kind="editor"] {
+            margin-inline-start:var(--tm-ds-space1)
         }
         [data-tm-translator-field] button[aria-busy="true"] .tm-ds-icon {
             animation:tm-translator-spin 1s linear infinite
@@ -465,5 +532,5 @@
         }
     `;
     if (!document.getElementById(style.id)) document.head.appendChild(style);
-    dom.subscribe(ID, apply, { attributes: ['disabled', 'readonly', 'name', 'id'], events: ['popstate', 'pageshow'] });
+    dom.subscribe(ID, apply, { attributes: ['disabled', 'readonly', 'aria-disabled', 'name', 'id', 'aria-selected'], events: ['popstate', 'pageshow'] });
 })();
