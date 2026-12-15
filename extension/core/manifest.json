@@ -22,7 +22,8 @@
     "updater.js",
     "imageViewer.js",
     "translator.js",
-    "productMigrator.js"
+    "productMigrator.js",
+    "fieldClear.js"
   ],
   "tools": [
     "extractor/brandActiveProducts.js",
