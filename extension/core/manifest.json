@@ -21,7 +21,7 @@
     "collection/product/barcodeExtractor.js",
     "common/updater.js",
     "common/imageViewer.js",
-    "collection/product/translator.js",
+    "common/translator.js",
     "collection/product/productMigrator.js",
     "collection/product/fieldClear.js"
   ],

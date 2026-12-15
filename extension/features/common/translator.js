@@ -2,15 +2,20 @@
     'use strict';
 
     const { dom, design, api } = window.__tm ?? {};
-    const ID = 'features/collection/product/translator';
+    const ID = 'features/common/translator';
     if (!dom || !design || !api) {
         console.warn('[translator] Общие сервисы недоступны');
         return;
     }
     if (dom.has(ID)) return;
 
-    const UID = 'api::product.product';
-    const FIELDS = ['name1', 'name2', 'detail_text'];
+    const PRODUCT = 'api::product.product';
+    const PROFILE = 'api::brand-filter-profile.brand-filter-profile';
+    const FIELDS = Object.freeze({
+        [PRODUCT]: ['name1', 'name2', 'detail_text'],
+        [PROFILE]: ['title', 'description']
+    });
+    const COMPONENT_NAME = /^filters_app\.(\d+)\.(?:items\.(\d+)\.)?name$/;
     const STORAGE = 'tm-translator-openai-key';
     const MODEL = 'gpt-6-luna';
     const CACHE_KEY = 'monamie-translator';
@@ -30,12 +35,12 @@
 
     function context() {
         const path = decodeURIComponent(location.pathname);
-        const match = path.match(/^\/admin\/content-manager\/collection-types\/api::product\.product\/([a-z0-9]+)\/?$/i);
+        const match = path.match(/^\/admin\/content-manager\/collection-types\/([^/]+)\/([a-z0-9]+)\/?$/i);
         const query = new URLSearchParams(location.search);
-        if (!match || ['create', 'configuration', 'configurations'].includes(match[1]) ||
+        if (!match || !Object.hasOwn(FIELDS, match[1]) || ['create', 'configuration', 'configurations'].includes(match[2].toLowerCase()) ||
             query.get('plugins[i18n][locale]') !== 'kk' ||
             ![null, 'draft'].includes(query.get('status'))) return null;
-        return { documentId: match[1], href: location.href };
+        return { uid: match[1], documentId: match[2], href: location.href };
     }
 
     function notify(message, tone = 'error') {
@@ -43,6 +48,17 @@
             if (design.showToast(message, tone)) return;
         } catch (_) {}
         console.warn('[translator]', message);
+    }
+
+    function fieldNames(entry) {
+        const names = [...FIELDS[entry.uid]];
+        if (entry.uid === PROFILE) {
+            const main = document.querySelector('main');
+            for (const node of main?.querySelectorAll('input[name^="filters_app."][name$=".name"]') || []) {
+                if (COMPONENT_NAME.test(node.name)) names.push(node.name);
+            }
+        }
+        return [...new Set(names)];
     }
 
     function field(name) {
@@ -69,8 +85,10 @@
             return { control, editor, label: labels[0], anchor, group, kind: 'editor' };
         }
 
-        const controls = [...main.querySelectorAll('input[name="' + name + '"]')]
-            .filter(node => node instanceof HTMLInputElement && node.type === 'text');
+        const kind = name === 'description' ? 'textarea' : 'input';
+        const controls = [...main.querySelectorAll(kind + '[name="' + name + '"]')]
+            .filter(node => kind === 'textarea' ? node instanceof HTMLTextAreaElement :
+                node instanceof HTMLInputElement && node.type === 'text');
         if (controls.length !== 1) return null;
         const control = controls[0];
         const labels = [...(control.labels ?? [])].filter(label => main.contains(label));
@@ -79,7 +97,7 @@
         const anchor = control.parentElement;
         const group = label.parentElement;
         if (!anchor || anchor.parentElement !== group) return null;
-        return { control, label, anchor, group, kind: 'input' };
+        return { control, label, anchor, group, kind };
     }
 
     function sameTarget(record, target) {
@@ -97,11 +115,63 @@
         return record.kind === 'editor' ? record.editor.getValue() : record.control.value;
     }
 
+    function componentIdentity(name) {
+        const match = name.match(COMPONENT_NAME);
+        if (!match) return null;
+        const main = document.querySelector('main');
+        const parentPath = 'filters_app.' + match[1];
+        function part(path) {
+            const keys = [...(main?.querySelectorAll('input[name="' + path + '.key"]') || [])];
+            const types = [...(main?.querySelectorAll('[role="combobox"][name="' + path + '.type"]') || [])];
+            if (keys.length !== 1 || !keys[0].value.trim() || types.length !== 1) {
+                throw Error('Не удалось определить ключ и тип компонента. Проверьте поле key.');
+            }
+            return { key: keys[0].value, type: types[0].textContent.trim() };
+        }
+        const parent = part(parentPath);
+        const booleanTypes = ['booleanFilter', 'saleFilter', 'stockFilter'];
+        if (match[2] !== undefined) {
+            if (parent.type !== 'dropdownFilter') throw Error('Не подтверждён тип родительского фильтра.');
+            const item = part(parentPath + '.items.' + match[2]);
+            if (!booleanTypes.includes(item.type)) throw Error('Не подтверждён тип вложенного фильтра.');
+            return { parent, item };
+        }
+        if (parent.type !== 'dropdownFilter' && !booleanTypes.includes(parent.type)) {
+            throw Error('Не поддерживается тип фильтра.');
+        }
+        return { parent };
+    }
+
+    function sourceValue(data, name, identity) {
+        if (!identity) {
+            if (!Object.hasOwn(data, name)) throw Error('Поле отсутствует в ответе русской версии.');
+            return data[name];
+        }
+        function find(items, part) {
+            if (!Array.isArray(items)) throw Error('Компоненты отсутствуют в русской версии.');
+            const matches = items.filter(item => item && item.key === part.key);
+            if (matches.length !== 1 || matches[0].type !== part.type) {
+                throw Error('Не найден однозначный фильтр в русской версии по ключу: ' + part.key);
+            }
+            return matches[0];
+        }
+        const parent = find(data.filters_app, identity.parent);
+        const expected = identity.parent.type === 'dropdownFilter' ?
+            'category-filters.dropdown-filter-app' : 'category-filters.boolean-filter-app';
+        if (parent.__component !== expected) throw Error('Тип компонента русской версии не совпадает.');
+        const item = identity.item ? find(parent.items, identity.item) : parent;
+        if (!Object.hasOwn(item, 'name')) throw Error('Поле name отсутствует в русской версии.');
+        return item.name;
+    }
+
     function assertTarget(record, afterResponse = false) {
         const target = field(record.name);
         if (context()?.href !== record.context.href || !document.contains(record.root) ||
             !sameTarget(record, target) || isReadOnly(record)) {
             throw Error('Карточка или поле изменились. Повторите перевод.');
+        }
+        if (record.identity && JSON.stringify(componentIdentity(record.name)) !== JSON.stringify(record.identity)) {
+            throw Error('Ключ или тип компонента изменились. Повторите перевод.');
         }
         if (getValue(record) !== '') {
             throw Error(afterResponse ? 'Поле было заполнено во время перевода. Результат не вставлен.' :
@@ -424,16 +494,15 @@
 
     async function readSource(record) {
         const params = new URLSearchParams({ locale: 'ru', status: 'draft' });
-        const response = await api.get('/content-manager/collection-types/' + UID + '/' +
+        const response = await api.get('/content-manager/collection-types/' + record.context.uid + '/' +
             encodeURIComponent(record.context.documentId) + '?' + params, { allow404: true });
-        const product = response?.data;
-        if (!product) throw Error('Русская версия товара не найдена.');
-        if (product.documentId !== record.context.documentId ||
-            product.locale !== 'ru' || product.publishedAt !== null) {
-            throw Error('Не подтверждена русская Draft-версия товара.');
+        const data = response?.data;
+        if (!data) throw Error('Русская версия записи не найдена.');
+        if (data.documentId !== record.context.documentId ||
+            data.locale !== 'ru' || data.publishedAt !== null) {
+            throw Error('Не подтверждена русская Draft-версия записи.');
         }
-        if (!Object.hasOwn(product, record.name)) throw Error('Поле отсутствует в ответе русской версии.');
-        const value = product[record.name];
+        const value = sourceValue(data, record.name, record.identity);
         if (value == null || (typeof value === 'string' && !value.trim())) {
             throw Error('Отсутствует текст для перевода в русской версии.');
         }
@@ -450,10 +519,12 @@
             }
             return;
         }
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        const prototype = record.kind === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
         if (!setter) throw Error('Не удалось определить способ заполнения поля.');
-        const normalized = value.replace(/[ \t]*(?:\r\n|\r|\n)+[ \t]*/g, ' ').trim();
-        if (!normalized) throw Error('OpenAI вернул пустой перевод.');
+        const normalized = record.kind === 'textarea' ? value.replace(/\r\n?/g, '\n') :
+            value.replace(/[ \t]*(?:\r\n|\r|\n)+[ \t]*/g, ' ').trim();
+        if (!normalized.trim()) throw Error('OpenAI вернул пустой перевод.');
         setter.call(record.control, normalized);
         record.control.dispatchEvent(new Event('input', { bubbles: true }));
         if (record.control.value !== normalized) throw Error('Strapi не принял значение поля.');
@@ -484,6 +555,7 @@
         running.add(record.lock);
         updateButton(record);
         try {
+            record.identity = componentIdentity(record.name);
             const source = await readSource(record);
             assertTarget(record);
             const key = await requestKey();
@@ -497,6 +569,7 @@
             notify(error.message || 'Не удалось выполнить перевод.');
             console.warn('[translator]', error.name, error.message);
         } finally {
+            delete record.identity;
             running.delete(record.lock);
             if (document.contains(record.root)) updateButton(record);
             apply();
@@ -524,7 +597,7 @@
             event.preventDefault();
             void run(record);
         });
-        if (target.kind === 'input') {
+        if (target.kind !== 'editor') {
             target.group.setAttribute('data-tm-translator-input-row', '');
             target.anchor.setAttribute('data-tm-translator-input-box', '');
         }
@@ -535,7 +608,7 @@
 
     function removeRecord(record) {
         record.root.remove();
-        if (record.kind === 'input') {
+        if (record.kind !== 'editor') {
             record.group.removeAttribute('data-tm-translator-input-row');
             record.anchor.removeAttribute('data-tm-translator-input-box');
         }
@@ -544,14 +617,15 @@
 
     function apply() {
         const entry = context();
+        const names = entry ? fieldNames(entry) : [];
         for (const record of mounted.values()) {
-            if (entry?.href !== record.context.href || !document.contains(record.root) ||
+            if (!names.includes(record.name) || entry?.href !== record.context.href || !document.contains(record.root) ||
                 !document.contains(record.control) || !document.contains(record.label)) {
                 removeRecord(record);
             }
         }
         if (!entry) return;
-        for (const name of FIELDS) {
+        for (const name of names) {
             const target = field(name);
             let record = mounted.get(name);
             if (record && (!sameTarget(record, target) || record.anchor.nextElementSibling !== record.root)) {
@@ -590,6 +664,13 @@
         [data-tm-translator-field][data-tm-translator-kind="input"] > .tm-ds-icon-button {
             width:var(--tm-ds-input-height);min-width:var(--tm-ds-input-height);
             padding:0;aspect-ratio:1
+        }
+        [data-tm-translator-field][data-tm-translator-kind="textarea"] {
+            grid-column:2;align-self:start
+        }
+        [data-tm-translator-field][data-tm-translator-kind="textarea"] > .tm-ds-icon-button {
+            width:var(--tm-ds-input-height);height:var(--tm-ds-input-height);
+            min-width:var(--tm-ds-input-height);padding:0
         }
         [data-tm-translator-field][data-tm-translator-kind="editor"] {
             margin-inline-start:var(--tm-ds-space1)
