@@ -9,11 +9,14 @@
     }
     if (dom.has(ID)) return;
 
+    const PRODUCT = 'api::product.product';
     const PROFILE = 'api::brand-filter-profile.brand-filter-profile';
+    const COUNTRY = 'api::brand-country.brand-country';
+
     const FIELDS = Object.freeze({
-        'api::product.product': Object.freeze(['name1', 'name2', 'detail_text']),
+        [PRODUCT]: Object.freeze(['name1', 'name2', 'detail_text']),
         [PROFILE]: Object.freeze(['title', 'description']),
-        'api::brand-country.brand-country': Object.freeze(['title'])
+        [COUNTRY]: Object.freeze(['title'])
     });
     const FIELD_KINDS = Object.freeze({
         detail_text: 'editor',
