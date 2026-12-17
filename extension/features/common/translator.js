@@ -11,9 +11,11 @@
 
     const PRODUCT = 'api::product.product';
     const PROFILE = 'api::brand-filter-profile.brand-filter-profile';
+    const COUNTRY = 'api::brand-country.brand-country';
     const FIELDS = Object.freeze({
         [PRODUCT]: ['name1', 'name2', 'detail_text'],
-        [PROFILE]: ['title', 'description']
+        [PROFILE]: ['title', 'description'],
+        [COUNTRY]: ['title']
     });
     const COMPONENT_NAME = /^filters_app\.(\d+)\.(?:items\.(\d+)\.)?name$/;
     const STORAGE = 'tm-translator-openai-key';
