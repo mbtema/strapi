@@ -9,21 +9,42 @@
     }
     if (dom.has(ID)) return;
 
-    const PRODUCT = 'api::product.product';
     const PROFILE = 'api::brand-filter-profile.brand-filter-profile';
-    const COUNTRY = 'api::brand-country.brand-country';
     const FIELDS = Object.freeze({
-        [PRODUCT]: ['name1', 'name2', 'detail_text'],
-        [PROFILE]: ['title', 'description'],
-        [COUNTRY]: ['title']
+        'api::product.product': Object.freeze(['name1', 'name2', 'detail_text']),
+        [PROFILE]: Object.freeze(['title', 'description']),
+        'api::brand-country.brand-country': Object.freeze(['title'])
+    });
+    const FIELD_KINDS = Object.freeze({
+        detail_text: 'editor',
+        description: 'textarea'
     });
     const COMPONENT_NAME = /^filters_app\.(\d+)\.(?:items\.(\d+)\.)?name$/;
+
+    const OPENAI_CONFIG = Object.freeze({
+        model: 'gpt-6-luna',
+        store: false,
+        reasoning: Object.freeze({ effort: 'low' }),
+        text: Object.freeze({ verbosity: 'low' }),
+        prompt_cache_key: 'monamie-translator',
+        prompt_cache_options: Object.freeze({ mode: 'explicit' })
+    });
+    const OPENAI_ENDPOINT = 'https://api.openai.com/v1/responses';
+    const OPENAI_TIMEOUT = 120000;
+    const CACHE_BREAKPOINT = Object.freeze({ mode: 'explicit' });
+    const PROMPT_URL = 'https://raw.githubusercontent.com/mbtema/strapi/';
+    const PROMPT_PATH = '/promts/translator/full.md';
+    const PROMPT_TIMEOUT = 30000;
     const STORAGE = 'tm-translator-openai-key';
-    const MODEL = 'gpt-6-luna';
-    const CACHE_KEY = 'monamie-translator';
-    const LIMIT = 3;
-    const RATE_STORAGE = 'tm-translator-rate-limit:' + MODEL;
-    const FALLBACK_DELAY = 30 * 60 * 1000;
+    const RATE_STORAGE = 'tm-translator-rate-limit:' + OPENAI_CONFIG.model;
+    const QUEUE_CONFIG = Object.freeze({
+        coldLimit: 1,
+        warmLimit: 3,
+        cacheWriteWarmMs: 25 * 60 * 1000,
+        cacheHitWarmMs: 60 * 1000,
+        fallbackDelayMs: 30 * 60 * 1000
+    });
+
     const mounted = new Map();
     const running = new Set();
     const queue = [];
@@ -45,13 +66,6 @@
         return { uid: match[1], documentId: match[2], href: location.href };
     }
 
-    function notify(message, tone = 'error') {
-        try {
-            if (design.showToast(message, tone)) return;
-        } catch (_) {}
-        console.warn('[translator]', message);
-    }
-
     function fieldNames(entry) {
         const names = [...FIELDS[entry.uid]];
         if (entry.uid === PROFILE) {
@@ -67,7 +81,8 @@
         const main = document.querySelector('main');
         if (!main) return null;
 
-        if (name === 'detail_text') {
+        const kind = FIELD_KINDS[name] || 'input';
+        if (kind === 'editor') {
             const hints = [...main.querySelectorAll('p[id$="-hint"]')]
                 .filter(node => node.textContent.trim() === name);
             if (hints.length !== 1) return null;
@@ -87,7 +102,6 @@
             return { control, editor, label: labels[0], anchor, group, kind: 'editor' };
         }
 
-        const kind = name === 'description' ? 'textarea' : 'input';
         const controls = [...main.querySelectorAll(kind + '[name="' + name + '"]')]
             .filter(node => kind === 'textarea' ? node instanceof HTMLTextAreaElement :
                 node instanceof HTMLInputElement && node.type === 'text');
@@ -181,6 +195,60 @@
         }
     }
 
+    async function readSource(record) {
+        const params = new URLSearchParams({ locale: 'ru', status: 'draft' });
+        const response = await api.get('/content-manager/collection-types/' + record.context.uid + '/' +
+            encodeURIComponent(record.context.documentId) + '?' + params, { allow404: true });
+        const data = response?.data;
+        if (!data) throw Error('Русская версия записи не найдена.');
+        if (data.documentId !== record.context.documentId ||
+            data.locale !== 'ru' || data.publishedAt !== null) {
+            throw Error('Не подтверждена русская Draft-версия записи.');
+        }
+        const value = sourceValue(data, record.name, record.identity);
+        if (value == null || (typeof value === 'string' && !value.trim())) {
+            throw Error('Отсутствует текст для перевода в русской версии.');
+        }
+        if (typeof value !== 'string') throw Error('Неподдерживаемый тип поля русской версии.');
+        return value;
+    }
+
+    function insert(record, value) {
+        assertTarget(record, true);
+        if (record.kind === 'editor') {
+            record.editor.setValue(value);
+            if (record.editor.getValue() !== value.replace(/\r\n?/g, '\n')) {
+                throw Error('Strapi не принял значение редактора.');
+            }
+            return;
+        }
+        const prototype = record.kind === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+        if (!setter) throw Error('Не удалось определить способ заполнения поля.');
+        const normalized = record.kind === 'textarea' ? value.replace(/\r\n?/g, '\n') :
+            value.replace(/[ \t]*(?:\r\n|\r|\n)+[ \t]*/g, ' ').trim();
+        if (!normalized.trim()) throw Error('OpenAI вернул пустой перевод.');
+        setter.call(record.control, normalized);
+        record.control.dispatchEvent(new Event('input', { bubbles: true }));
+        if (record.control.value !== normalized) throw Error('Strapi не принял значение поля.');
+    }
+
+    function markup(value) {
+        return value.match(/<!--[\s\S]*?-->|<!DOCTYPE[^>]*>|<\/?[A-Za-z][\w:-]*(?:[^<>"']|"[^"]*"|'[^']*')*>/gi) || [];
+    }
+
+    function validateTranslation(source, translated) {
+        if (typeof translated !== 'string' || !translated.trim()) {
+            throw Error('OpenAI вернул пустой перевод.');
+        }
+        const before = markup(source);
+        const after = markup(translated);
+        if (before.length !== after.length || before.some((tag, index) => tag !== after[index])) {
+            throw Error('HTML-разметка изменилась. Перевод не вставлен.');
+        }
+        return translated;
+    }
+
     function validKey(value) {
         return typeof value === 'string' && /^sk-[A-Za-z0-9_-]+$/.test(value);
     }
@@ -217,13 +285,6 @@
         } catch (_) {
             notify('Не удалось сохранить API-ключ в браузере.', 'warning');
         }
-    }
-
-    function element(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text) node.textContent = text;
-        return node;
     }
 
     function requestKey() {
@@ -315,8 +376,8 @@
 
         promptPromise = (async () => {
             const response = await fetch(
-                'https://raw.githubusercontent.com/mbtema/strapi/' + commit + '/promts/translator/full.md',
-                { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(30000) }
+                PROMPT_URL + commit + PROMPT_PATH,
+                { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(PROMPT_TIMEOUT) }
             );
             if (!response.ok) throw Error('Не удалось загрузить промпт: HTTP ' + response.status);
             const prompt = await response.text();
@@ -327,22 +388,6 @@
             throw error;
         });
         return promptPromise;
-    }
-
-    function markup(value) {
-        return value.match(/<!--[\s\S]*?-->|<!DOCTYPE[^>]*>|<\/?[A-Za-z][\w:-]*(?:[^<>"']|"[^"]*"|'[^']*')*>/gi) || [];
-    }
-
-    function validateTranslation(source, translated) {
-        if (typeof translated !== 'string' || !translated.trim()) {
-            throw Error('OpenAI вернул пустой перевод.');
-        }
-        const before = markup(source);
-        const after = markup(translated);
-        if (before.length !== after.length || before.some((tag, index) => tag !== after[index])) {
-            throw Error('HTML-разметка изменилась. Перевод не вставлен.');
-        }
-        return translated;
     }
 
     function retryDelay(response, message, now = Date.now()) {
@@ -396,7 +441,7 @@
             'api_key_spend_limit_exceeded', 'project_spend_limit_exceeded', 'billing_hard_limit_reached'].includes(error.code);
         const delay = retryDelay(response, error.message);
         const now = Date.now();
-        const until = now + Math.max(1000, delay ?? FALLBACK_DELAY);
+        const until = now + Math.max(1000, delay ?? QUEUE_CONFIG.fallbackDelayMs);
         const previous = activeRatePause();
         ratePause = previous && previous.until > until ? previous : { until, confirmed: delay !== null, billing };
         try { localStorage.setItem(RATE_STORAGE, JSON.stringify(ratePause)); } catch (_) {}
@@ -405,12 +450,43 @@
         throw Error(rateMessage(ratePause));
     }
 
+    function buildRequest(prompt, source) {
+        return {
+            ...OPENAI_CONFIG,
+            input: [
+                {
+                    role: 'developer',
+                    content: [{
+                        type: 'input_text',
+                        text: prompt,
+                        prompt_cache_breakpoint: CACHE_BREAKPOINT
+                    }]
+                },
+                { role: 'user', content: source }
+            ]
+        };
+    }
+
+    function updateCacheState(key, usage) {
+        const details = usage?.input_tokens_details;
+        if (details?.cache_write_tokens > 0) {
+            warmKey = key;
+            warmUntil = Date.now() + QUEUE_CONFIG.cacheWriteWarmMs;
+        } else if (details?.cached_tokens > 0 && (warmKey !== key || warmUntil <= Date.now())) {
+            warmKey = key;
+            warmUntil = Date.now() + QUEUE_CONFIG.cacheHitWarmMs;
+        } else if (!(details?.cached_tokens > 0)) {
+            warmUntil = 0;
+        }
+
+    }
+
     async function send(job) {
         assertTarget(job.record);
         assertRateAvailable();
         if (currentKey() !== job.key) throw Error('API-ключ изменился. Повторите перевод.');
 
-        const response = await fetch('https://api.openai.com/v1/responses', {
+        const response = await fetch(OPENAI_ENDPOINT, {
             method: 'POST',
             headers: {
                 Authorization: 'Bearer ' + job.key,
@@ -418,26 +494,8 @@
             },
             credentials: 'omit',
             redirect: 'error',
-            signal: AbortSignal.timeout(120000),
-            body: JSON.stringify({
-                model: MODEL,
-                store: false,
-                reasoning: { effort: 'low' },
-                text: { verbosity: 'low' },
-                prompt_cache_key: CACHE_KEY,
-                prompt_cache_options: { mode: 'explicit' },
-                input: [
-                    {
-                        role: 'developer',
-                        content: [{
-                            type: 'input_text',
-                            text: job.prompt,
-                            prompt_cache_breakpoint: { mode: 'explicit' }
-                        }]
-                    },
-                    { role: 'user', content: job.source }
-                ]
-            })
+            signal: AbortSignal.timeout(OPENAI_TIMEOUT),
+            body: JSON.stringify(buildRequest(job.prompt, job.source))
         });
 
         if (response.status === 401) {
@@ -453,16 +511,7 @@
         }
 
         rememberKey(job.key);
-        const details = data.usage?.input_tokens_details;
-        if (details?.cache_write_tokens > 0) {
-            warmKey = job.key;
-            warmUntil = Date.now() + 25 * 60 * 1000;
-        } else if (details?.cached_tokens > 0 && (warmKey !== job.key || warmUntil <= Date.now())) {
-            warmKey = job.key;
-            warmUntil = Date.now() + 60 * 1000;
-        } else if (!(details?.cached_tokens > 0)) {
-            warmUntil = 0;
-        }
+        updateCacheState(job.key, data.usage);
 
         const translated = data.output
             .filter(item => item.type === 'message')
@@ -477,7 +526,7 @@
     function pump() {
         while (queue.length) {
             const warm = warmKey === queue[0].key && warmUntil > Date.now();
-            if (inFlight >= (warm ? LIMIT : 1)) break;
+            if (inFlight >= (warm ? QUEUE_CONFIG.warmLimit : QUEUE_CONFIG.coldLimit)) break;
             const job = queue.shift();
             inFlight++;
             send(job).then(job.resolve, job.reject).finally(() => {
@@ -494,42 +543,18 @@
         });
     }
 
-    async function readSource(record) {
-        const params = new URLSearchParams({ locale: 'ru', status: 'draft' });
-        const response = await api.get('/content-manager/collection-types/' + record.context.uid + '/' +
-            encodeURIComponent(record.context.documentId) + '?' + params, { allow404: true });
-        const data = response?.data;
-        if (!data) throw Error('Русская версия записи не найдена.');
-        if (data.documentId !== record.context.documentId ||
-            data.locale !== 'ru' || data.publishedAt !== null) {
-            throw Error('Не подтверждена русская Draft-версия записи.');
-        }
-        const value = sourceValue(data, record.name, record.identity);
-        if (value == null || (typeof value === 'string' && !value.trim())) {
-            throw Error('Отсутствует текст для перевода в русской версии.');
-        }
-        if (typeof value !== 'string') throw Error('Неподдерживаемый тип поля русской версии.');
-        return value;
+    function notify(message, tone = 'error') {
+        try {
+            if (design.showToast(message, tone)) return;
+        } catch (_) {}
+        console.warn('[translator]', message);
     }
 
-    function insert(record, value) {
-        assertTarget(record, true);
-        if (record.kind === 'editor') {
-            record.editor.setValue(value);
-            if (record.editor.getValue() !== value.replace(/\r\n?/g, '\n')) {
-                throw Error('Strapi не принял значение редактора.');
-            }
-            return;
-        }
-        const prototype = record.kind === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
-        if (!setter) throw Error('Не удалось определить способ заполнения поля.');
-        const normalized = record.kind === 'textarea' ? value.replace(/\r\n?/g, '\n') :
-            value.replace(/[ \t]*(?:\r\n|\r|\n)+[ \t]*/g, ' ').trim();
-        if (!normalized.trim()) throw Error('OpenAI вернул пустой перевод.');
-        setter.call(record.control, normalized);
-        record.control.dispatchEvent(new Event('input', { bubbles: true }));
-        if (record.control.value !== normalized) throw Error('Strapi не принял значение поля.');
+    function element(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text) node.textContent = text;
+        return node;
     }
 
     function updateButton(record) {
