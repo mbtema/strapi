@@ -40,6 +40,7 @@
     "sync/products.js",
     "sync/attributes.js",
     "sync/categories.js",
+    "sync/brands.js",
     "locale/product.js",
     "locale/attribute.js",
     "catalog/groupForward.js",
