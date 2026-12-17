@@ -44,7 +44,7 @@
     'id', 'documentId', 'locale', 'status', 'createdAt', 'updatedAt',
     'publishedAt', 'createdBy', 'updatedBy', 'localizations', '__pivot'
   ]);
-  const EXCLUDED = new Set(['price', 'label_sales', 'isInStock', 'key', 'bitrix_id']);
+  const EXCLUDED = new Set(['price', 'label_sales', 'isInStock', 'key', 'bitrix_id', 'isGift']);
   const VALUES = {
     name: 'string', barcode: 'string', preview_picture: 'media',
     preview_text: 'string', detail_picture: 'media', detail_text: 'text', xml_id: 'string',
