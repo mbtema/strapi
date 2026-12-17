@@ -71,7 +71,8 @@
   const docs = a => a.map(x=>x.documentId);
   const isSingle = def => ['oneToOne','manyToOne','oneWay'].includes(def.relation);
   const scalarTypes = new Set(['string','text','richtext','uid','enumeration','integer','boolean']);
-  const fields = [...Object.keys(VALUES),...Object.keys(RELATIONS)];
+  const fields = ['brand_country','dynamic','brandPage','productPageBrand'];
+  const protectedFields = [...Object.keys(SHARED),...Object.keys(VALUES),...Object.keys(RELATIONS),'description'].filter(k=>!fields.includes(k));
   const versions = ['ru/draft','ru/published','kk/draft','kk/published'];
   const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
   class Blocked extends Error {}
@@ -94,12 +95,11 @@
     const root=types.get(UID);
     ensure(localized(root)&&root.options?.draftAndPublish===true,'Изменилась локализация/Draft & Publish Brand');
     const attrs=root.attributes;
-    const expected=[...Object.keys(SHARED),...fields,'description'];
+    const expected=[...Object.keys(SHARED),...Object.keys(VALUES),...Object.keys(RELATIONS),'description'];
     ensure(same(sorted(attributes(root).map(([k])=>k)),sorted(expected)),'Изменился набор полей Brand');
     for(const [name,type] of Object.entries({...SHARED,...VALUES,description:'richtext'})) {
       ensure(attrs[name]?.type===type,'Изменился тип Brand.'+name);
-      if(own(SHARED,name)) ensure(attrs[name].pluginOptions?.i18n?.localized===false,'Изменилась локализация Brand.'+name);
-      else ensure(attrs[name].pluginOptions?.i18n?.localized!==false,'Поле стало общим: Brand.'+name);
+      if(fields.includes(name)) ensure(attrs[name].pluginOptions?.i18n?.localized!==false,'Поле стало общим: Brand.'+name);
     }
     ensure(attrs.detail_picture.multiple===false&&attrs.pictures.multiple===true,'Изменилась кардинальность медиа Brand');
     ensure(attrs.brandPage.component==='brand-page.settings'&&attrs.brandPage.repeatable===false&&attrs.productPageBrand.component==='product-page.brand-settings'&&attrs.productPageBrand.repeatable===false,'Изменились компоненты Brand');
@@ -167,6 +167,17 @@
     requireRecord(Number.isSafeInteger(raw?.count)&&raw.count>=0,'Нет count связи: '+label);
     return raw.count;
   }
+  function protectedContent(raw,def,parts,label) {
+    requireRecord(raw!==undefined,'Нет защищённого поля '+label);
+    if(raw===null) return null;
+    if(def.type==='media') return media(raw,def,label,false);
+    if(def.type==='relation') return countOf(raw,label);
+    if(def.type==='component'||def.type==='dynamiczone') {
+      const part=v=>Object.fromEntries([...(def.type==='dynamiczone'?[['__component',v.__component]]:[]),...attributes(parts.get(def.type==='dynamiczone'?v.__component:def.component)).map(([k,d])=>[k,protectedContent(v[k],d,parts,label+'.'+k)])]);
+      return def.repeatable||def.type==='dynamiczone'?raw.map(part):part(raw);
+    }
+    return raw;
+  }
   function makeEngine(api,types,parts,report) {
     const root=schemaContract(types,parts);
     const attrs=root.attributes;
@@ -183,7 +194,7 @@
     }
     async function relationRows(uid,id,field,def,locale,status,count,nested=false) {
       requireRecord(!isSingle(def)||count<=1,'Несколько связей to-one: '+uid+'.'+field);
-      if(count===0) return [];
+      if(count===0&&!nested) return [];
       const read=async(size,previousTotal=null)=>{
         const result=[],seen=new Map(),seenIds=new Set();
         let total=null;
@@ -209,7 +220,7 @@
             result.push({id:item.id,documentId:item.documentId,locale:item.locale??null});
           }
         }
-        requireRecord(result.length===count&&result.length===total,'Неполный список связей '+uid+'/'+id+'/'+field+': '+result.length+'/'+count);
+        requireRecord((nested||result.length===count)&&result.length===(total??0),'Неполный список связей '+uid+'/'+id+'/'+field+': '+result.length+'/'+count);
         return nested?result.reverse():result.sort((a,b)=>a.documentId.localeCompare(b.documentId));
       };
       return read(100);
@@ -225,7 +236,7 @@
       ['name','locale','publishedAt'].forEach((f,i)=>p.set(pre+'['+i+']',f));
       return p;
     }
-    async function snapshot(id,locale,status,strict=false) {
+    async function snapshot(id,locale,status,strict=false,protect=false) {
       const row=await detail(UID,id,locale,status,true);
       if(!row) return null;
       const values={},links={},componentIds={},componentsSeen=new Set();
@@ -303,16 +314,22 @@
         return scalar(raw,def,label,strict);
       }
       for(const name of fields) values[name]=await value(attrs[name],row[name],name,UID,row);
+      const protectedValues={};
+      for(const name of protect?protectedFields:[]) {
+        const def=attrs[name];
+        if(def.type==='relation') protectedValues[name]=docs(await relationRows(UID,id,name,def,locale,status,countOf(row[name],name)));
+        else protectedValues[name]=protectedContent(row[name],def,parts,name);
+      }
       requireRecord(own(row,'description')&&(row.description===null||typeof row.description==='string'),'Нет защищённого description '+locale+'/'+id);
-      return {id:row.id,documentId:id,locale,status,updatedAt:row.updatedAt,publishedAt:row.publishedAt,title:row.title,values,description:row.description,links,componentIds};
+      return {id:row.id,documentId:id,locale,status,updatedAt:row.updatedAt,publishedAt:row.publishedAt,title:row.title,values,description:row.description,protectedValues,links,componentIds};
     }
-    const logical=s=>s?{values:s.values,description:s.description}:null;
+    const logical=s=>s?{values:s.values,description:s.description,protectedValues:s.protectedValues}:null;
     const fingerprint=s=>s?{...logical(s),id:s.id,updatedAt:s.updatedAt,publishedAt:s.publishedAt,componentIds:s.componentIds,links:Object.fromEntries(Object.entries(s.links).map(([k,v])=>[k,v.rows]))}:null;
     async function capture(id) {
       const out={};
       for(const key of versions) {
         const [locale,status]=key.split('/');
-        out[key]=await snapshot(id,locale,status,key==='ru/published');
+        out[key]=await snapshot(id,locale,status,key==='ru/draft',true);
       }
       return out;
     }
@@ -486,7 +503,7 @@
   async function recover(raw) {
     report.stage='recovery';
     const saved=JSON.parse(raw);
-    ensure(validDoc(saved.documentId)&&saved.stage==='publish'&&saved.backup&&saved.expected&&Array.isArray(saved.targets),'Незавершённый Save требует ручной диагностики');
+    ensure(validDoc(saved.documentId)&&saved.stage==='publish'&&saved.contract===2&&saved.backup&&saved.expected&&Array.isArray(saved.targets),'Незавершённый Save требует ручной диагностики');
     render('Проверка незавершённой публикации',0,1,saved.documentId);
     stop.disabled=true;
     const now=await engine.capture(saved.documentId),logical=engine.logicalCapture(now);
@@ -507,22 +524,22 @@
     try {
       guard();lockCheck();
       const before=await engine.capture(id);
-      const source=before['ru/published'],target=before['kk/draft'];
-      requireRecord(source,'Нет RU Published');requireRecord(target,'Нет KK Draft');
+      const source=before['ru/draft'],target=before['kk/draft'];
+      requireRecord(source,'Нет RU Draft');requireRecord(target,'Нет KK Draft');
       const changed=engine.differences(source,target);
       if(!changed.length) return rowFor(id,title,'clean');
       const map=await engine.targets(source,target,changed);
       const targetBackup=await engine.captureTargets(map);
       const backup=engine.logicalCapture(before),fp=engine.fullCapture(before);
-      const expected={values:source.values,description:target.description};
+      const expected={values:source.values,description:target.description,protectedValues:target.protectedValues};
       const body=engine.payload(source,target,changed,map);
       const fresh=await engine.capture(id);
       verify('Перед Save',fp,engine.fullCapture(fresh));
       await engine.verifyTargets(targetBackup);
-      const latestMap=await engine.targets(fresh['ru/published'],fresh['kk/draft'],changed);
-      verify('Payload перед Save',body,engine.payload(fresh['ru/published'],fresh['kk/draft'],changed,latestMap));
+      const latestMap=await engine.targets(fresh['ru/draft'],fresh['kk/draft'],changed);
+      verify('Payload перед Save',body,engine.payload(fresh['ru/draft'],fresh['kk/draft'],changed,latestMap));
       guard();lockCheck();
-      saved={documentId:id,title,fields:changed,backup,expected,targets:targetBackup,oldPublishedAt:before['kk/published']?.publishedAt??null,capturedAt:new Date().toISOString(),body,stage:'save'};
+      saved={contract:2,documentId:id,title,fields:changed,backup,expected,targets:targetBackup,oldPublishedAt:before['kk/published']?.publishedAt??null,capturedAt:new Date().toISOString(),body,stage:'save'};
       journal(saved,'save');
       writeStarted=true;
       await api.put(engine.brandPath(id)+'?locale=kk',body,{writeLimit:1});
@@ -574,17 +591,17 @@
       try {await recover(pending);}
       catch(error) {exportJSON('brand-sync-recovery.json',{journal:JSON.parse(pending),error:error.message,integrity:error.integrity??null});throw error;}
     } else {
-      render('Конфигурация · чтение RU Published',0,0);
-      const rows=await api.getAll('/content-manager/collection-types/'+UID+'?locale=ru&status=published&sort=id:ASC',{pageSize:100,parallel:false,guard,onPage:(done,total)=>render('Чтение RU Published',done,total)});
-      ensure(rows.every(x=>validDoc(x.documentId)&&validId(x.id)&&x.locale==='ru'&&!!x.publishedAt),'Неверный список RU Published');
+      render('Конфигурация · чтение RU Draft',0,0);
+      const rows=await api.getAll('/content-manager/collection-types/'+UID+'?locale=ru&status=draft&sort=id:ASC',{pageSize:100,parallel:false,guard,onPage:(done,total)=>render('Чтение RU Draft',done,total)});
+      ensure(rows.every(x=>validDoc(x.documentId)&&validId(x.id)&&x.locale==='ru'&&x.publishedAt===null),'Неверный список RU Draft');
       const candidates=[];
       for(let i=0;i<rows.length;i++) {
         guard();
         const row=rows[i],id=row.documentId,title=row.title??row.name??id;
         render('Конфигурация · сравнение',i,rows.length,title+' · К синхронизации: '+candidates.length);
         try {
-          const ru=await engine.snapshot(id,'ru','published',true),kk=await engine.snapshot(id,'kk','draft');
-          requireRecord(ru,'Нет RU Published');requireRecord(kk,'Нет KK Draft');
+          const ru=await engine.snapshot(id,'ru','draft',true),kk=await engine.snapshot(id,'kk','draft');
+          requireRecord(ru,'Нет RU Draft');requireRecord(kk,'Нет KK Draft');
           const changed=engine.differences(ru,kk);
           if(changed.length) {
             report.config.push(rowFor(id,title,'candidate',changed));
