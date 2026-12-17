@@ -11,9 +11,10 @@
 | [`core/extension.js`](./extension/core/extension.js) | Самостоятельный Tampermonkey loader: запуск из постоянного кеша без проверки GitHub; `forceUpdate()` скачивает проверенный main snapshot (Git Blob SHA) и обновляет кеш. Привилегированный транспорт GitHub/Bitrix, локальный опциональный PAT. |
 | [`core/api.js`](./extension/core/api.js) | Общий Strapi API: Admin JWT, HTTP/JSON, адаптивная очередь чтения, последовательные записи по умолчанию, GET retry, пагинация и статистика. |
 | [`core/bitrix.js`](./extension/core/bitrix.js) | Чтение карточки товара и оригинальных изображений Bitrix через ограниченный GM-транспорт loader; существующая сессия менеджера. |
-| [`features/publisher.js`](./extension/features/publisher.js) | Публикация текущей записи по Alt+Enter через штатную кнопку Strapi. |
-| [`features/barcodeExtractor.js`](./extension/features/barcodeExtractor.js) | Alt+B на карточке Product: читает barcode первого связанного Attribute текущей локали, копирует в буфер и показывает уведомление. |
-| [`features/launcher.js`](./extension/features/launcher.js) | Alt+L, вкладки Tools/Workflows, встроенная UI-авторизация, реестр и JS из закреплённого commit snapshot, защита от повторного запуска. |
+| [`features/common/publisher.js`](./extension/features/common/publisher.js) | Публикация текущей записи по Alt+Enter через штатную кнопку Strapi. |
+| [`features/collection/product/barcodeExtractor.js`](./extension/features/collection/product/barcodeExtractor.js) | Alt+B на карточке Product: читает barcode первого связанного Attribute текущей локали, копирует в буфер и показывает уведомление. |
+| [`features/common/launcher.js`](./extension/features/common/launcher.js) | Alt+L, вкладки Tools/Workflows, встроенная UI-авторизация, реестр и JS из закреплённого commit snapshot, защита от повторного запуска. |
+| [`features/common/translator.js`](./extension/features/common/translator.js) | Переводит отдельные поля RU Draft → KK Draft через OpenAI: Product, Brand Filter Profile (включая имена фильтров), Brand Country (title). Заполняет пустые поля, Save/Publish вручную. |
 | [`core/design.js`](./extension/core/design.js) | Общая визуальная основа: токены и SVG Strapi, Light/Dark, поиск, навигация, цветовые образцы, toast и прогресс. |
 | [`core/dom.js`](./extension/core/dom.js) | Общий MutationObserver, подписки UI-модулей с фильтрацией изменений и событий, пакетное обновление через rAF. |
 | [`ui-ux/collection/attribute.js`](./extension/ui-ux/collection/attribute.js) | Вкладки Content/AR/Marketing/System карточки Attribute, show/hide нативных полей. |
@@ -53,7 +54,7 @@ Launcher (Alt+L → Workflows), реестр — массив `workflows` в `ex
 | [`locale/product.js`](./extension/workflows/locale/product.js) | Нормализует KK-локали Product: создание, публикация Draft, проверка целостности и зависимостей, журнал, итоговый аудит и CSV. |
 | [`locale/attribute.js`](./extension/workflows/locale/attribute.js) | Нормализует KK-локали Attribute: создание/публикация, проверка записи и Published dependencies, checkpoint, аудит и отчёты. |
 | [`sync/products.js`](./extension/workflows/sync/products.js) | Зеркалирует согласованные поля, media и relations RU → KK, защищает переводы; Config через общий API, проверка каждой изменённой записи и CSV, без полного финального аудита. |
-| [`sync/attributes.js`](./extension/workflows/sync/attributes.js) | Зеркалирует 31 из 36 бизнес-полей, включая media и связи; исключает price, label_sales, isInStock, key, bitrix_id. Строгий контракт, журнал и проверка целостности. |
+| [`sync/attributes.js`](./extension/workflows/sync/attributes.js) | Зеркалирует 31 из 37 бизнес-полей, включая media и связи; исключает price, label_sales, isInStock, key, bitrix_id, isGift. Строгий контракт, журнал и проверка целостности. |
 | [`sync/categories.js`](./extension/workflows/sync/categories.js) | Синхронизирует согласованные поля и связи Category; сохраняет переводы filters_app и productsLabelFilter по ключам, защищает локализованный контент и баннеры. Legacy products, контрольный Publish и проверка целостности. |
 | [`sync/brands.js`](./extension/workflows/sync/brands.js) | Зеркалирует RU Draft → KK четыре поля: brand_country, dynamic, brandPage, productPageBrand, включая вложенные media и relations; защищает остальные поля, выполняет Save/Publish с проверкой, журналом и CSV. |
 | [`catalog/groupForward.js`](./extension/workflows/catalog/groupForward.js) | Переносит недостающие Products из source Category в target по парам, только connect, dry-run и проверка. |
