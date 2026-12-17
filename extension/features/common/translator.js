@@ -13,40 +13,40 @@
     const PROFILE = 'api::brand-filter-profile.brand-filter-profile';
     const COUNTRY = 'api::brand-country.brand-country';
 
-    const FIELDS = Object.freeze({
-        [PRODUCT]: Object.freeze(['name1', 'name2', 'detail_text']),
-        [PROFILE]: Object.freeze(['title', 'description']),
-        [COUNTRY]: Object.freeze(['title'])
-    });
-    const FIELD_KINDS = Object.freeze({
+    const FIELDS = {
+        [PRODUCT]: ['name1', 'name2', 'detail_text'],
+        [PROFILE]: ['title', 'description'],
+        [COUNTRY]: ['title']
+    };
+    const FIELD_KINDS = {
         detail_text: 'editor',
         description: 'textarea'
-    });
+    };
     const COMPONENT_NAME = /^filters_app\.(\d+)\.(?:items\.(\d+)\.)?name$/;
 
-    const OPENAI_CONFIG = Object.freeze({
+    const OPENAI_CONFIG = {
         model: 'gpt-6-luna',
         store: false,
-        reasoning: Object.freeze({ effort: 'low' }),
-        text: Object.freeze({ verbosity: 'low' }),
+        reasoning: { effort: 'low' },
+        text: { verbosity: 'low' },
         prompt_cache_key: 'monamie-translator',
-        prompt_cache_options: Object.freeze({ mode: 'explicit' })
-    });
+        prompt_cache_options: { mode: 'explicit' }
+    };
     const OPENAI_ENDPOINT = 'https://api.openai.com/v1/responses';
     const OPENAI_TIMEOUT = 120000;
-    const CACHE_BREAKPOINT = Object.freeze({ mode: 'explicit' });
+    const CACHE_BREAKPOINT = { mode: 'explicit' };
     const PROMPT_URL = 'https://raw.githubusercontent.com/mbtema/strapi/';
     const PROMPT_PATH = '/promts/translator/full.md';
     const PROMPT_TIMEOUT = 30000;
     const STORAGE = 'tm-translator-openai-key';
     const RATE_STORAGE = 'tm-translator-rate-limit:' + OPENAI_CONFIG.model;
-    const QUEUE_CONFIG = Object.freeze({
+    const QUEUE_CONFIG = {
         coldLimit: 1,
         warmLimit: 3,
         cacheWriteWarmMs: 25 * 60 * 1000,
         cacheHitWarmMs: 60 * 1000,
         fallbackDelayMs: 30 * 60 * 1000
-    });
+    };
 
     const mounted = new Map();
     const running = new Set();
