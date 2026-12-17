@@ -28,7 +28,7 @@
     'brand-page.banner-slider-item':'key image deeplink',
     'brand-page.image-slider':'key items hideProductsAfter marginTop marginBottom title',
     'brand-page.image-slider-item':'key image caption deeplink',
-    'brand-page.category-links':'key items backgroundColor textColor paddingTop hideProductsAfter',
+    'brand-page.category-links':'key items backgroundColor textColor paddingTop paddingBottom hideProductsAfter',
     'brand-page.category-link-item':'key title image deeplink',
     'brand-page.brand-zone-title':'key title titleColor productsCountColor backgroundColor',
     'brand-page.group-block':'key hideProductsAfter groupItem',
