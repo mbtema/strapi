@@ -2,7 +2,7 @@
     'use strict';
 
     const { dom, design } = window.__tm ?? {};
-    const ID = 'features/collection/product/fieldClear';
+    const ID = 'features/product/fieldClear';
     if (!dom || !design) {
         console.warn('[fieldClear] Общие сервисы недоступны');
         return;

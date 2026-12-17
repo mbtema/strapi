@@ -18,12 +18,12 @@
   "features": [
     "common/publisher.js",
     "common/launcher.js",
-    "collection/product/barcodeExtractor.js",
+    "product/barcodeExtractor.js",
     "common/updater.js",
     "common/imageViewer.js",
     "common/translator.js",
-    "collection/product/productMigrator.js",
-    "collection/product/fieldClear.js"
+    "product/productMigrator.js",
+    "product/fieldClear.js"
   ],
   "tools": [
     "extractor/brandActiveProducts.js",
