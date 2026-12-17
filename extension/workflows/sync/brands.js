@@ -216,7 +216,7 @@
     }
     function publicQuery(locale) {
       const p=new URLSearchParams({locale,status:'published'});
-      p.set('fields[0]','title');
+      ['title','locale','publishedAt'].forEach((f,i)=>p.set('fields['+i+']',f));
       for(const uid of ['sections.brand-zone-banners','sections.brand-zone-products-sliders']) {
         const pre='populate[dynamic][on]['+uid+'][populate][products][fields]';
         ['name','locale','publishedAt'].forEach((f,i)=>p.set(pre+'['+i+']',f));
@@ -238,8 +238,20 @@
         }).catch(error=>{throw new Blocked('Не удалось проверить Published вложенные связи: '+error.message);});
         const data=await publicPromise;
         const segments=label.split('.');
-        let item=data;
-        for(const segment of segments.slice(0,-1)) item=item?.[segment];
+        const ownerPath=segments.slice(0,-1);
+        const rootPath=ownerPath.slice(0,2).join('.');
+        const rootComponent=row.dynamic?.[Number(ownerPath[1])];
+        requireRecord(ownerPath[0]==='dynamic'&&validId(rootComponent?.id),'Неизвестный путь Published связи '+label);
+        const parents=data.dynamic.filter(x=>x?.id===rootComponent.id&&x.__component===rootComponent.__component);
+        requireRecord(parents.length===1,'Public API: отсутствует или дублируется компонент '+rootPath);
+        let item=parents[0];
+        if(ownerPath.length===4&&ownerPath[2]==='productGroups') {
+          const groups=item.productGroups;
+          requireRecord(Array.isArray(groups),'Public API: нет productGroups '+label);
+          const matches=groups.filter(x=>x?.id===component.id);
+          requireRecord(matches.length===1,'Public API: отсутствует или дублируется productGroups '+label);
+          item=matches[0];
+        } else requireRecord(ownerPath.length===2,'Неизвестная вложенность Published связи '+label);
         requireRecord(item?.id===component.id&&Array.isArray(item[field]),'Public API: несовпадение компонента '+label);
         const result=item[field].map(x=>({id:x.id,documentId:x.documentId,locale:x.locale}));
         requireRecord(result.every(x=>validId(x.id)&&validDoc(x.documentId)&&x.locale===locale)&&item[field].every(x=>!!x.publishedAt)&&new Set(docs(result)).size===result.length,'Public API: неверные версии связей '+label);
@@ -400,7 +412,8 @@
     async function captureTargets(map) {
       const result=[];
       for(const item of map.values()) {
-        const inverse=new Set(item.inverse.keys()),snap={};
+        if(item.want===item.have&&[...item.inverse.values()].every(delta=>delta.want===delta.have)) continue;
+        const inverse=new Set([...item.inverse].filter(([,delta])=>delta.want!==delta.have).map(([field])=>field)),snap={};
         const langs=localized(types.get(item.uid))?['ru','kk']:['kk'];
         for(const locale of langs) for(const status of ['draft','published']) {
           const key=locale+'/'+status;
@@ -440,7 +453,7 @@
   window.brandSyncStop=false;
   const report={status:'running',stage:'config',startedAt:new Date().toISOString(),config:[],results:[],paginationFallbacks:[],errors:[],pending:null};
   window.brandSyncWorkflowReport=report;
-  let ui,stop,ready,saveConfig,saveResults,engine;
+  let ui,stop,ready,saveConfig,saveResults,engine,configExported=false;
   const render=(phase,done,total,detail='')=>{
     ui.phase.textContent=phase;
     ui.setProgress(done,total);
@@ -562,7 +575,7 @@
       catch(error) {exportJSON('brand-sync-recovery.json',{journal:JSON.parse(pending),error:error.message,integrity:error.integrity??null});throw error;}
     } else {
       render('Конфигурация · чтение RU Published',0,0);
-      const rows=await api.getAll('/content-manager/collection-types/'+UID+'?locale=ru&status=published&sort=id:ASC',{pageSize:100,parallel:false,guard:()=>!window.brandSyncStop,onPage:(done,total)=>render('Чтение RU Published',done,total)});
+      const rows=await api.getAll('/content-manager/collection-types/'+UID+'?locale=ru&status=published&sort=id:ASC',{pageSize:100,parallel:false,guard,onPage:(done,total)=>render('Чтение RU Published',done,total)});
       ensure(rows.every(x=>validDoc(x.documentId)&&validId(x.id)&&x.locale==='ru'&&!!x.publishedAt),'Неверный список RU Published');
       const candidates=[];
       for(let i=0;i<rows.length;i++) {
@@ -575,18 +588,22 @@
           const changed=engine.differences(ru,kk);
           if(changed.length) {
             report.config.push(rowFor(id,title,'candidate',changed));
-            candidates.push({id,title});
+            candidates.push({id,title,nested:changed.includes('dynamic')&&Object.values(ru.links).some(link=>link.owner!==UID&&link.rows.length>0)});
           } else report.config.push(rowFor(id,title,'clean'));
         } catch(error) {
           if(!(error instanceof Blocked)) throw error;
           report.config.push(rowFor(id,title,'blocked',[],error.message));
         }
       }
-      saveConfig.hidden=false;exportCSV('brand-config.csv',report.config);
-      if(!candidates.length) report.status=report.config.some(x=>x.status==='blocked')?'partial':'completed';
+      saveConfig.hidden=false;exportCSV('brand-config.csv',report.config);configExported=true;
+      if(!candidates.length) {
+        report.results=report.config.map(row=>({...row}));
+        report.status=report.config.some(x=>x.status==='blocked')?'partial':'completed';
+      }
       else if(!await waitReady(candidates.length,rows.length)) report.status='cancelled';
       else {
         report.stage='sync';
+        candidates.sort((a,b)=>Number(b.nested)-Number(a.nested));
         report.results=candidates.map(x=>rowFor(x.id,x.title,'pending'));
         let pilot=false;
         for(let i=0;i<candidates.length;i++) {
@@ -614,7 +631,7 @@
   } finally {
     report.finishedAt=new Date().toISOString();
     try {
-      if(report.config.length) {saveConfig.hidden=false;if(report.stage==='config'&&report.status!=='completed') exportCSV('brand-config.csv',report.config);}
+      if(report.config.length) {saveConfig.hidden=false;if(!configExported) exportCSV('brand-config.csv',report.config);}
       if(report.results.length) {saveResults.hidden=false;exportCSV('brand-sync-results.csv',report.results);}
       if(ui&&stop) {
         ready.hidden=true;
