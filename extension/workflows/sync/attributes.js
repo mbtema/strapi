@@ -298,6 +298,7 @@
       const protectedValues = {};
       for (const name of EXCLUDED) {
         if (!own(schemas.get(UID).attributes, name)) continue;
+        if (name === 'isGift' && (!own(row, name) || row[name] === undefined)) continue;
         ensure(own(row, name) && row[name] !== undefined, 'Нет защищённого поля ' + name);
         protectedValues[name] = canonical(row[name]);
       }
