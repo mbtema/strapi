@@ -12,9 +12,13 @@
 | [`core/api.js`](./extension/core/api.js) | Общий Strapi API: Admin JWT, HTTP/JSON, адаптивная очередь чтения, последовательные записи по умолчанию, GET retry, пагинация и статистика. |
 | [`core/bitrix.js`](./extension/core/bitrix.js) | Чтение карточки товара и оригинальных изображений Bitrix через ограниченный GM-транспорт loader; существующая сессия менеджера. |
 | [`features/common/publisher.js`](./extension/features/common/publisher.js) | Публикация текущей записи по Alt+Enter через штатную кнопку Strapi. |
-| [`features/collection/product/barcodeExtractor.js`](./extension/features/collection/product/barcodeExtractor.js) | Alt+B на карточке Product: читает barcode первого связанного Attribute текущей локали, копирует в буфер и показывает уведомление. |
+| [`features/product/barcodeExtractor.js`](./extension/features/product/barcodeExtractor.js) | Alt+B на карточке Product: читает barcode первого связанного Attribute текущей локали, копирует в буфер и показывает уведомление. |
 | [`features/common/launcher.js`](./extension/features/common/launcher.js) | Alt+L, вкладки Tools/Workflows, встроенная UI-авторизация, реестр и JS из закреплённого commit snapshot, защита от повторного запуска. |
 | [`features/common/translator.js`](./extension/features/common/translator.js) | Переводит отдельные поля RU Draft → KK Draft через OpenAI: Product, Brand Filter Profile (включая имена фильтров), Brand Country (title). Заполняет пустые поля, Save/Publish вручную. |
+| [`features/common/updater.js`](./extension/features/common/updater.js) | Обновление snapshot расширений через общий loader. |
+| [`features/common/imageViewer.js`](./extension/features/common/imageViewer.js) | Просмотр изображений в Strapi Admin. |
+| [`features/product/fieldClear.js`](./extension/features/product/fieldClear.js) | Очистка name1, name2 и detail_text в существующей Product RU/KK Draft без автоматического Save/Publish. |
+| [`features/product/productMigrator.js`](./extension/features/product/productMigrator.js) | Одиночная миграция RU Draft Product по ссылке Bitrix Admin: Compare, перенос согласованных данных, newFrom1C=false, Save/Publish с проверкой. |
 | [`core/design.js`](./extension/core/design.js) | Общая визуальная основа: токены и SVG Strapi, Light/Dark, поиск, навигация, цветовые образцы, toast и прогресс. |
 | [`core/dom.js`](./extension/core/dom.js) | Общий MutationObserver, подписки UI-модулей с фильтрацией изменений и событий, пакетное обновление через rAF. |
 | [`ui-ux/collection/attribute.js`](./extension/ui-ux/collection/attribute.js) | Вкладки Content/AR/Marketing/System карточки Attribute, show/hide нативных полей. |
@@ -60,26 +64,11 @@ Launcher (Alt+L → Workflows), реестр — массив `workflows` в `ex
 | [`catalog/groupForward.js`](./extension/workflows/catalog/groupForward.js) | Переносит недостающие Products из source Category в target по парам, только connect, dry-run и проверка. |
 | [`catalog/groupMirror.js`](./extension/workflows/catalog/groupMirror.js) | Выравнивает Products внутри групп Category, добавляет недостающие связи с проверкой. |
 | [`catalog/checkNewbies.js`](./extension/workflows/catalog/checkNewbies.js) | Аудит всех RU Product по пяти обязательным полям, нормализация `newFrom1C` с исключениями для подарков и barcode `2000*`; подтверждение, контрольный Save/Publish, последовательная обработка, проверка и CSV `productDocumentId`. |
-| [`migrator/product.js`](./extension/workflows/migrator/product.js) | Одиночная миграция открытого RU Product по ссылке Bitrix Admin: preview, недостающий текст/media, очистка начальных `<br>` в импортируемом HTML, active и categories по полному пути, `newFrom1C=false` независимо от полноты, Save/Publish с проверкой. Без Matcher, CSV и Node.js. |
+| [`catalog/translateCheck.js`](./extension/workflows/catalog/translateCheck.js) | GET-only аудит переводов Product RU → KK по name1, name2, detail_text; исключения для подарков и barcode 2000*, CSV проблемных товаров. |
 
-`catalog/checkNewbies.js` — отдельный аудит наполненности карточек для приложения. Правила определения флага в существующих миграторах отличаются; повторный аудит после миграции актуализирует маркер.
+`catalog/checkNewbies.js` — отдельный аудит наполненности карточек для приложения. Одиночный Product Migrator сбрасывает флаг независимо от полноты; повторный аудит после миграции актуализирует маркер.
 
 Прежние раздельные Config/Syncer и root locale не входят в активный runtime. Промпты перевода — [`promts/translator/`](./promts/translator). Подробные контракты и диагностика — [`promts/project/context.md`](./promts/project/context.md).
-
-## Массовая миграция Bitrix ↔ Strapi
-
-Отдельно от одиночного Product Migrator в Launcher: два независимых pipeline: `config` (Strapi) → `matcher` (Bitrix) → `importer` (Node.js).
-
-| Скрипт | Функция и архитектура |
-|---|---|
-| [`migrator/products/config.js`](./migrator/products/config.js) | Извлекает Product из Strapi в CSV для сопоставления: данные записи и связи, с постраничным чтением и диагностикой. |
-| [`migrator/products/matcher.js`](./migrator/products/matcher.js) | Сопоставляет товары с каталогом Bitrix по точному названию и общему штрихкоду; сохраняет CSV и checkpoint. |
-| [`migrator/products/importer.mjs`](./migrator/products/importer.mjs) | По CSV обновляет Product в Strapi: активность, медиа, недостающий контент и категории; dry-run/apply, проверка и журнал. |
-| [`migrator/products/starter.ps1`](./migrator/products/starter.ps1) | PowerShell-обёртка запуска Node.js `importer.mjs --apply` с системным хранилищем сертификатов. |
-| [`migrator/attributes/config.js`](./migrator/attributes/config.js) | Извлекает Attribute и связанные Shade/Volume из Strapi в CSV; чтение всех страниц и справочников. |
-| [`migrator/attributes/matcher.js`](./migrator/attributes/matcher.js) | Сопоставляет Attribute с Bitrix по штрихкоду; готовит CSV для обновления active, Media, Volume и ручного review Shade/Volume. |
-| [`migrator/attributes/importer.mjs`](./migrator/attributes/importer.mjs) | Обновляет Attribute из CSV: active/Media и подтверждённые изменения Volume; защищённая публикация, проверка и отчёты. |
-| [`migrator/attributes/starter.ps1`](./migrator/attributes/starter.ps1) | PowerShell-обёртка запуска Node.js `importer.mjs --apply` с системным хранилищем сертификатов. |
 
 ## Helpdesk — n8n workflows
 
