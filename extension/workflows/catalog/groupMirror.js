@@ -192,16 +192,6 @@
     }
   ];
 
-  const ADAPTIVE = {
-    min: 5,
-    start: 10,
-    max: 40,
-    step: 5,
-    growAfterSuccesses: 20,
-    minThroughputGainRatio: 0.03,
-    underperformingLevelsBeforeLock: 2
-  };
-
   const CSV_HEADERS = [
     'group',
     'productDocumentId',
@@ -495,7 +485,7 @@
     };
   }
 
-  async function publishTask(task, writeLimit) {
+  async function publishTask(task) {
     const startedAt = performance.now();
     const url =
       '/content-manager/collection-types/' +
@@ -518,7 +508,7 @@
     let response;
 
     try {
-      response = await window.__tm.api.fetch(url, {method: 'POST', body: JSON.stringify(payload)}, {writeLimit});
+      response = await window.__tm.api.fetch(url, {method: 'POST', body: JSON.stringify(payload)});
     } catch (error) {
       return {
         ok: false,
@@ -560,158 +550,29 @@
     };
   }
 
-  async function runAdaptive(
-    tasks,
-    adaptiveState,
-    globalProgress
-  ) {
+  async function runSequential(tasks, globalProgress) {
     const failures = [];
     let successes = 0;
-    let cursor = 0;
-    let wave = 0;
-
-    __tm.phase('Публикация товаров',tasks.length);
-    while (cursor < tasks.length) {
-      wave++;
-
-      const configuredConcurrency =
-        adaptiveState.current;
-      const concurrency = Math.min(
-        configuredConcurrency,
-        tasks.length - cursor
-      );
-      const batch = tasks.slice(
-        cursor,
-        cursor + concurrency
-      );
-      const waveStartedAt = performance.now();
-
-      const results = await Promise.all(
-        batch.map(async task => ({
-          task,
-          result: await publishTask(task, configuredConcurrency)
-        }))
-      );
-
-      const wallMs = Math.max(
-        1,
-        Math.round(
-          performance.now() - waveStartedAt
-        )
-      );
-
-      let waveSuccesses = 0;
-      let waveFailures = 0;
-      let transientFailures = 0;
-      let totalRequestMs = 0;
-
-      for (const item of results) {
-        totalRequestMs += item.result.durationMs;
-
-        if (item.result.ok) {
-          waveSuccesses++;
-          successes++;
-          globalProgress.success++;
-        } else {
-          waveFailures++;
-          globalProgress.failed++;
-
-          if (item.result.transient) {
-            transientFailures++;
-          }
-
-          failures.push({
-            ...item.task,
-            status: item.result.status,
-            durationMs: item.result.durationMs,
-            error: item.result.error,
-            transient: item.result.transient
-          });
-        }
-
-        globalProgress.completed++;
+    __tm.phase('Публикация товаров', tasks.length);
+    for (const task of tasks) {
+      const result = await publishTask(task);
+      if (result.ok) {
+        successes++;
+        globalProgress.success++;
+      } else {
+        globalProgress.failed++;
+        __tm.st.failed++;
+        failures.push({
+          ...task,
+          status: result.status,
+          durationMs: result.durationMs,
+          error: result.error,
+          transient: result.transient
+        });
       }
-
-      const avgMs = Math.round(
-        totalRequestMs /
-        Math.max(1, results.length)
-      );
-      const throughput = Number(
-        (
-          results.length /
-          (wallMs / 1000)
-        ).toFixed(2)
-      );
-
-      const before = adaptiveState.current;
-      const tuning = window.__tm.api.tune(adaptiveState, {
-        concurrency: batch.length, requests: results.length, success: waveSuccesses,
-        failed: waveFailures, transientFailed: transientFailures, wallMs
-      }, ADAPTIVE);
-
-      adaptiveState.waves.push({
-        group: batch[0]?.groupNumber ?? null,
-        wave,
-        concurrency,
-        requests: results.length,
-        success: waveSuccesses,
-        failed: waveFailures,
-        transientFailed: transientFailures,
-        avgMs,
-        wallMs,
-        throughput,
-        stageThroughput: tuning.stageThroughput,
-        bestConcurrency:
-          adaptiveState.bestConcurrency,
-        bestThroughput:
-          adaptiveState.bestThroughput || null,
-        tuningAction: tuning.action,
-        nextConcurrency:
-          adaptiveState.current
-      });
-
-      console.log(
-        '[products-category-mirror-sync] publish ' +
-        globalProgress.completed + '/' +
-        globalProgress.total +
-        ' | success ' + globalProgress.success +
-        ' | failed ' + globalProgress.failed +
-        ' | concurrency ' + concurrency +
-        ' → ' + adaptiveState.current +
-        ' | avg ' + avgMs + ' ms' +
-        ' | ' + throughput + ' req/s' +
-        (
-          tuning.stageThroughput != null
-            ? ' | stage ' +
-              tuning.stageThroughput + ' req/s'
-            : ''
-        ) +
-        (
-          adaptiveState.bestThroughput
-            ? ' | best ' +
-              adaptiveState.bestConcurrency +
-              ' @ ' +
-              adaptiveState.bestThroughput +
-              ' req/s'
-            : ''
-        ) +
-        (
-          tuning.action
-            ? ' | ' + tuning.action
-            : ''
-        ) +
-        (
-          before !== adaptiveState.current &&
-          !tuning.action
-            ? ' | adjusted'
-            : ''
-        )
-      );
-
-      __tm.step(batch.length);__tm.st.failed+=waveFailures;__tm.perf(adaptiveState.current,adaptiveState.bestConcurrency);
-      cursor += batch.length;
+      globalProgress.completed++;
+      __tm.step();
     }
-
     return { successes, failures };
   }
 
@@ -928,18 +789,6 @@
 
   const startedAt = performance.now();
 
-  const adaptiveState = {
-    current: ADAPTIVE.start,
-    bestConcurrency: ADAPTIVE.start,
-    bestThroughput: 0,
-    underperformingLevels: 0,
-    tuned: false,
-    stageRequests: 0,
-    stageSuccesses: 0,
-    stageWallMs: 0,
-    waves: []
-  };
-
   const globalProgress = {
     total: 0,
     completed: 0,
@@ -1039,16 +888,10 @@
       groupInfo.number +
       ': publish ' + tasks.length +
       ' Products | relations +' +
-      relationCount +
-      ' | start concurrency ' +
-      adaptiveState.current
+      relationCount
     );
 
-    const writeResult = await runAdaptive(
-      tasks,
-      adaptiveState,
-      globalProgress
-    );
+    const writeResult = await runSequential(tasks, globalProgress);
 
     let verify;
 
@@ -1257,14 +1100,8 @@
     failed: globalProgress.failed,
     issueRows: issueRows.length,
     mismatchGroups,
-    finalConcurrency: adaptiveState.current,
-    bestConcurrency:
-      adaptiveState.bestConcurrency,
-    bestThroughput:
-      adaptiveState.bestThroughput || null,
     elapsedMs,
-    groupResults,
-    benchmark: adaptiveState.waves
+    groupResults
   };
 
   window.productsCategoryMirrorSyncReport =
@@ -1275,13 +1112,6 @@
   );
   __tm.finish(__tm.st.stop ? 'Остановлено после текущей группы' : 'Завершено');
   console.table(groupResults);
-
-  if (adaptiveState.waves.length) {
-    console.log(
-      '[products-category-mirror-sync] Adaptive concurrency benchmark'
-    );
-    console.table(adaptiveState.waves);
-  }
 
   console.log(
     '[products-category-mirror-sync] Готово | dry-run ' +
@@ -1294,17 +1124,6 @@
     globalProgress.failed +
     ' | problem rows ' +
     issueRows.length +
-    ' | final concurrency ' +
-    adaptiveState.current +
-    (
-      adaptiveState.bestThroughput
-        ? ' | best ' +
-          adaptiveState.bestConcurrency +
-          ' @ ' +
-          adaptiveState.bestThroughput +
-          ' req/s'
-        : ''
-    ) +
     ' | ' +
     (elapsedMs / 1000).toFixed(1) +
     ' sec'

@@ -34,19 +34,9 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   let db, ui, stopButton, startButton, exportButton, backupButton, scan={ru:0,kk:0,ruTotal:0,kkTotal:0}, phase='Config', syncStart=0;
-  const adaptive = window.__tm.api.policy;
   let lane='list', active=0;
-  const tuning = {list: null, detail: null};
-  const currentTuning=()=>{
-    const stats=window.__tm.api.stats();
-    const current={...stats,current:stats.currentLimit};
-    tuning[lane]=current;
-    return current;
-  };
   const onWave = entry => {
-    currentTuning();
     report.benchmark.push({phase,lane,...entry});
-    if(entry.tuningAction)console.info('[Locale] Adaptive GET',entry);
   };
   const statuses=new Set(['draft','published','modified']);
   function counts(){
@@ -79,8 +69,7 @@
     if(terminal||phase!==lastLogPhase||now-lastLog>=5000){
       console.log('[Product Locale]',phase,message||report.stage,{
         scan:{...scan},audit:report.audit,finalAudit:report.finalAudit,done,total,counts:counts(),
-        requests:{...report.counters},retries:report.retries,concurrency:currentTuning().current,
-        bestConcurrency:currentTuning().bestConcurrency,bestThroughput:currentTuning().bestThroughput,
+        requests:{...report.counters},retries:report.retries,concurrency:window.__tm.api.policy.max,
         recordsPerMinute:syncStart?done/Math.max(.001,(Date.now()-syncStart)/60000):null,
         recovery:report.recovery,error:report.error
       });
@@ -118,7 +107,7 @@
   async function persist(d){await dbWrite('records',{...d,runId});}
   async function checkpoint(){
     const {auditRows,finalRows,benchmark,...summary}=report;
-    await dbWrite('runs',{...summary,tuning,benchmarkCount:benchmark.length});
+    await dbWrite('runs',{...summary,benchmarkCount:benchmark.length});
   }
   function csv(name,columns,rows){
     const lines=[columns.join(';'),...rows.map(r=>columns.map(k=>'"'+String(r[k]??'').replace(/"/g,'""')+'"').join(';'))];
@@ -129,7 +118,7 @@
     csv(prefix+'-results.csv',['documentId','action','status','created','published','allowedChanges','unpublishedDependencies','reason'],report.results);
     csv(prefix+'-blocked.csv',['documentId','action','reason'],report.results.filter(r=>['blocked','pending','error'].includes(r.status)));
     csv(prefix+'-dependencies.csv',['productDocumentId','field','target','documentId','locale'],report.dependencyRows);
-    csv(prefix+'-benchmark.csv',['phase','lane','wave','concurrency','requests','success','failed','transientFailed','avgMs','wallMs','throughput','stageThroughput','bestConcurrency','bestThroughput','tuningAction','nextConcurrency'],report.benchmark);
+    csv(prefix+'-benchmark.csv',['phase','lane','wave','batchSize','requests','success','failed','transientFailed','avgMs','wallMs','throughput'],report.benchmark);
     if(report.auditRows)csv(prefix+'-config.csv',['documentId','ruStatus','kkStatus','action'],report.auditRows);
     if(report.finalRows)csv(prefix+'-audit.csv',['documentId','ruStatus','kkStatus','action'],report.finalRows);
     const {auditRows,finalRows,...summary}=report;
@@ -632,7 +621,7 @@
     report.stage=e.stopped?'stopped':'error';report.error=e.message;console.error('[Product Locale]',e);
   }finally{
     report.finishedAt=new Date().toISOString();
-    report.adaptive={...adaptive,states:tuning};
+    report.apiPolicy={...window.__tm.api.policy};
     if(db){try{await checkpoint();}catch(e){report.stage='error';report.error='Checkpoint: '+e.message;}}
     console.log('[Product Locale]',report.stage,counts(),report.finalAudit);
     if(ui?.dialog.open&&stopButton&&exportButton&&startButton&&backupButton){

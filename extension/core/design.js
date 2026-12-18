@@ -373,7 +373,7 @@
         const st = {
             stop: false, done: 0, total: 0, phase: 'Подготовка',
             start: performance.now(), phaseStart: performance.now(),
-            failed: 0, concurrency: null, best: null
+            failed: 0
         };
         let finished = false, lastLog = -Infinity, lastPhase = '';
 
@@ -394,7 +394,7 @@
             if (finished || st.phase !== lastPhase || now - lastLog >= 5000) {
                 console.log('[' + title + ']', st.phase, {
                     done: st.done, total: st.total, failed: st.failed,
-                    speed, concurrency: st.concurrency, best: st.best,
+                    speed,
                     etaSeconds: speed && st.total ? Math.max(0, Math.ceil((st.total - st.done) / speed)) : null,
                     elapsedSeconds: Math.ceil((now - st.start) / 1000)
                 });
@@ -416,12 +416,6 @@
             render();
         }
 
-        function perf(cur, best) {
-            st.concurrency = cur;
-            st.best = best;
-            render();
-        }
-
         function finish(status = 'Завершено') {
             st.phase = status;
             finished = true;
@@ -431,7 +425,7 @@
 
         render();
         ui.open();
-        return { st, phase, step, perf, finish, render, get finished() { return finished; } };
+        return { st, phase, step, finish, render, get finished() { return finished; } };
     }
 
     const style = document.createElement('style');

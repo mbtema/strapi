@@ -13,7 +13,6 @@
   const PRODUCT_UID = 'api::product.product';
   const LOCALE = 'ru';
   const PAGE_SIZE = 100;
-  const WRITE_CONCURRENCY = 4;
   const FILE_NAME = 'brand-products-deactivate.csv';
   let report = null;
   let confirmed = false;
@@ -82,7 +81,7 @@
     adminToken();
 
     async function request(url, method = 'GET', body) {
-      return window.__tm.api.request(url, {method, ...(body === undefined ? {} : {body: JSON.stringify(body)})}, {writeLimit: 4});
+      return window.__tm.api.request(url, {method, ...(body === undefined ? {} : {body: JSON.stringify(body)})});
     }
 
     const relationBase = '/content-manager/relations/' + BRAND_UID + '/' +
@@ -213,13 +212,12 @@
     await processProduct(report.results[0]);
 
     for (let index = 1; index < report.results.length &&
-         !halted && !window.brandProductsDeactivateStop; index += WRITE_CONCURRENCY) {
-      const batch = report.results.slice(index, index + WRITE_CONCURRENCY);
-      await Promise.all(batch.map(processProduct));
+         !halted && !window.brandProductsDeactivateStop; index++) {
+      await processProduct(report.results[index]);
       console.log('[brandProductsDeactivate] Обработано',
         report.successful + report.needsReview, '/', report.total,
         '| успешно', report.successful, '| review', report.needsReview);
-      if (index + WRITE_CONCURRENCY < report.results.length) await sleep(200);
+      if (index + 1 < report.results.length) await sleep(200);
     }
 
     console.log('[brandProductsDeactivate] Итог:', {

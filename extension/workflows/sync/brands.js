@@ -542,7 +542,7 @@
       saved={contract:2,documentId:id,title,fields:changed,backup,expected,targets:targetBackup,oldPublishedAt:before['kk/published']?.publishedAt??null,capturedAt:new Date().toISOString(),body,stage:'save'};
       journal(saved,'save');
       writeStarted=true;
-      await api.put(engine.brandPath(id)+'?locale=kk',body,{writeLimit:1});
+      await api.put(engine.brandPath(id)+'?locale=kk',body);
       const afterSave=await engine.capture(id),a=engine.logicalCapture(afterSave);
       verify('RU Draft после Save',backup['ru/draft'],a['ru/draft']);
       verify('RU Published после Save',backup['ru/published'],a['ru/published']);
@@ -555,7 +555,7 @@
       const publishBody=engine.payload(beforePublish['kk/draft'],beforePublish['kk/draft'],fields,new Map(),true);
       saved.publishBody=publishBody;
       journal(saved,'publish');
-      await api.post(engine.brandPath(id)+'/actions/publish?locale=kk',publishBody,{writeLimit:1});
+      await api.post(engine.brandPath(id)+'/actions/publish?locale=kk',publishBody);
       const after=await engine.capture(id),b=engine.logicalCapture(after);
       verify('RU Draft после Publish',backup['ru/draft'],b['ru/draft']);
       verify('RU Published после Publish',backup['ru/published'],b['ru/published']);
