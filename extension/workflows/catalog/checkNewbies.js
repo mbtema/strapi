@@ -119,6 +119,7 @@
     ensure(SCALAR.every(k => own(row, k)) && typeof row.name === 'string' &&
       [true, false, null].includes(row.newFrom1C), 'Неполный Product: ' + id);
     const missing = [], links = {};
+    let attributesLoaded = false;
     for (const k of TEXT) if (!text(row[k])) missing.push(k);
     for (const k of MEDIA) {
       const v = media(row[k]);
@@ -127,13 +128,16 @@
     }
     for (const k of REL) {
       let r = rel(row[k], k === 'brand');
-      if (r.count === null) r = await relations(id, k, null);
+      if (r.count === null) {
+        r = await relations(id, k, null);
+        if (k === 'attributes') attributesLoaded = true;
+      }
       links[k] = r;
       if (!r.count) missing.push(k);
     }
     let exception = row.name.toLowerCase().includes('подарок') ? 'gift' : '';
     if (!exception && missing.length && links.attributes.count) {
-      const attrs = fresh || !links.attributes.rows ?
+      const attrs = (fresh && !attributesLoaded) || !links.attributes.rows ?
         (await relations(id, 'attributes', links.attributes.count)).rows : links.attributes.rows;
       for (const a of attrs) {
         ensure(!a.locale || a.locale === LOCALE, 'Неверная локаль Attribute: ' + a.documentId);
