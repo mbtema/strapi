@@ -3,7 +3,7 @@
 
   const LOCALE = 'ru';
   const PAGE_SIZE = 100;
-  const CONCURRENCY = window.__tm.api.policy.max;
+  const BATCH_SIZE = 50;
   const FILE_NAME = 'brand-active-products.csv';
 
   try {
@@ -74,62 +74,24 @@
     }
 
     const activeIds = [];
-    let index = 0;
     let checked = 0;
-    let failure = null;
-
-    async function worker() {
-      while (!failure) {
-        const current = index++;
-        if (current >= allIds.length) return;
-
-        const documentId = allIds[current];
-
-        try {
-          const params = new URLSearchParams({
-            locale: LOCALE,
-            status: 'draft'
-          });
-
-          const response = await get(
-            '/content-manager/collection-types/api::product.product/' +
-            encodeURIComponent(documentId) + '?' + params
-          );
-
-          const product = response?.data ?? response;
-
-          if (product?.documentId !== documentId ||
-              typeof product.active !== 'boolean') {
-            throw new Error('Некорректный Product: ' + documentId);
-          }
-
-          if (product.active === true) {
-            activeIds.push(documentId);
-          }
-
-          checked++;
-
-          if (checked % 25 === 0 || checked === allIds.length) {
-            console.log(
-              '[brandActiveProducts] Проверено: ' + checked + '/' +
-              allIds.length + '; активных: ' + activeIds.length
-            );
-          }
-        } catch (error) {
-          failure = error;
-          return;
-        }
+    for (let offset = 0; offset < allIds.length; offset += BATCH_SIZE) {
+      const batch = allIds.slice(offset, offset + BATCH_SIZE);
+      const params = new URLSearchParams({locale: LOCALE, status: 'draft', page: '1', pageSize: String(batch.length)});
+      batch.forEach((id, i) => params.set('filters[documentId][$in][' + i + ']', id));
+      const response = await get('/content-manager/collection-types/api::product.product?' + params);
+      const expected = new Set(batch);
+      const {rows, total, pageCount} = window.__tm.api.pageInfo(response, 1, batch.length);
+      if (total !== batch.length || pageCount !== 1 || rows.length !== batch.length ||
+          new Set(rows.map(row => row.documentId)).size !== batch.length ||
+          rows.some(row => !expected.has(row.documentId) || row.locale !== LOCALE ||
+            row.publishedAt !== null || typeof row.active !== 'boolean')) {
+        throw new Error('Неполный или некорректный ответ Product Draft: ' + offset);
       }
+      activeIds.push(...rows.filter(row => row.active).map(row => row.documentId));
+      checked += rows.length;
+      console.log('[brandActiveProducts] Проверено: ' + checked + '/' + allIds.length + '; активных: ' + activeIds.length);
     }
-
-    await Promise.all(
-      Array.from(
-        { length: Math.min(CONCURRENCY, allIds.length) },
-        () => worker()
-      )
-    );
-
-    if (failure) throw failure;
 
     activeIds.sort();
 

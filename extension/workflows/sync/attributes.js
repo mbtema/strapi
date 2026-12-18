@@ -571,28 +571,25 @@
       verifyFull('KK Published перед Save', report.backup.kkPublished, fullContent(lastKKPub));
       if (window.attributeSyncStop === true) { report.status = 'cancelled'; return report; }
       const path = '/content-manager/collection-types/' + UID + '/' + encodeURIComponent(attributeId);
-      if (Object.keys(currentPlan.patch).length) {
+      const needsSave = Object.keys(currentPlan.patch).length > 0;
+      if (needsSave) {
         for (const name of EXCLUDED) ensure(!own(currentPlan.patch, name), name + ' исключён');
         report.pending = { stage: 'save', documentId: attributeId, fields: Object.keys(currentPlan.patch) };
         journal('save');
         await request('PUT', path + '?locale=kk', currentPlan.patch);
-        const saved = await snapshot('kk');
-        verify('KK после Save', { values: expected.values, relations: previous.relations }, content(saved));
-        verifyProtected('KK после Save', freshKK, saved);
-        verifyFull('RU Draft после Save', report.backup.ru, fullContent(await snapshot('ru')));
-        verifyFull('RU Published после Save', report.backup.ruPublished, fullContent(await snapshot('ru', 'published')));
-        verifyFull('KK Published после Save', report.backup.kkPublished, fullContent(await snapshot('kk', 'published')));
-        await verifyTargets('Save', affected);
-        report.operations.push({ field: '$fields', connect: 0, disconnect: 0, fields: Object.keys(currentPlan.patch) });
       }
-      const [beforePublishRU, beforePublishKK] = await readSnapshots([snapshot('ru'), snapshot('kk')]);
-      verify('RU перед Publish', expected, content(beforePublishRU));
-      verify('KK перед Publish', { values: expected.values, relations: previous.relations }, content(beforePublishKK));
-      verifyProtected('RU перед Publish', freshRU, beforePublishRU);
-      verifyProtected('KK перед Publish', freshKK, beforePublishKK);
-      verifyFull('RU Published перед Publish', report.backup.ruPublished, fullContent(await snapshot('ru', 'published')));
-      verifyFull('KK Published перед Publish', report.backup.kkPublished, fullContent(await snapshot('kk', 'published')));
-      await verifyTargets('Перед Publish', affected);
+      const [beforePublishRU, beforePublishKK, beforePublishRUPub, beforePublishKKPub] = needsSave
+        ? await readSnapshots([snapshot('ru'), snapshot('kk'), snapshot('ru', 'published'), snapshot('kk', 'published')])
+        : [lastRU, lastKK, lastRUPub, lastKKPub];
+      const stage = needsSave ? 'После Save / перед Publish' : 'Перед Publish';
+      verifyFull(stage + ' RU Draft', report.backup.ru, fullContent(beforePublishRU));
+      verify(stage + ' KK Draft', { values: expected.values, relations: previous.relations }, content(beforePublishKK));
+      verifyProtected(stage + ' KK Draft', freshKK, beforePublishKK);
+      verifyFull(stage + ' RU Published', report.backup.ruPublished, fullContent(beforePublishRUPub));
+      verifyFull(stage + ' KK Published', report.backup.kkPublished, fullContent(beforePublishKKPub));
+      await verifyTargets(stage, affected);
+      if (needsSave)
+        report.operations.push({ field: '$fields', connect: 0, disconnect: 0, fields: Object.keys(currentPlan.patch) });
       const final = await plan(beforePublishRU, beforePublishKK);
       verify('Relation delta перед Publish', currentPlan.delta, final.delta);
       ensure(!report.skipped.length && !Object.keys(final.patch).length, 'План изменился перед Publish');
