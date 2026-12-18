@@ -45,6 +45,7 @@
     'publishedAt', 'createdBy', 'updatedBy', 'localizations', '__pivot'
   ]);
   const EXCLUDED = new Set(['price', 'label_sales', 'isInStock', 'key', 'bitrix_id', 'isGift']);
+  const IGNORED = new Set(['filtry']);
   const VALUES = {
     name: 'string', barcode: 'string', preview_picture: 'media',
     preview_text: 'string', detail_picture: 'media', detail_text: 'text', xml_id: 'string',
@@ -56,7 +57,7 @@
   };
   const RELATIONS = {
     product: ['product', true], shade: ['shade', false], volume: ['volume', false],
-    color_variant1C: ['color-variant', false], filtry: ['filtry', true]
+    color_variant1C: ['color-variant', false]
   };
   const SYNC_FIELDS = new Set([...Object.keys(VALUES), ...Object.keys(RELATIONS)]);
 
@@ -64,7 +65,7 @@
     const attrs = schema?.attributes;
     ensure(attrs && schema.pluginOptions?.i18n?.localized === true && schema.options?.draftAndPublish === true, 'Изменилась схема Attribute');
     for (const name of [...SYNC_FIELDS, ...EXCLUDED]) ensure(own(attrs, name), 'Нет поля Attribute.' + name);
-    const unknown = Object.keys(attrs).filter(name => !SYSTEM.has(name) && !SYNC_FIELDS.has(name) && !EXCLUDED.has(name));
+    const unknown = Object.keys(attrs).filter(name => !SYSTEM.has(name) && !SYNC_FIELDS.has(name) && !EXCLUDED.has(name) && !IGNORED.has(name));
     ensure(!unknown.length, 'Новые поля Attribute требуют согласования: ' + unknown.join(', '));
     for (const [name, type] of Object.entries({ ...VALUES, price: 'decimal', label_sales: 'boolean', isInStock: 'boolean', key: 'string', bitrix_id: 'integer' })) {
       ensure(attrs[name].type === type, 'Изменился тип Attribute.' + name);
@@ -170,7 +171,7 @@
       attributeId, status: 'running', startedAt: new Date().toISOString(),
       finishedAt: null, plan: {}, skipped: [], operations: [], published: [],
       errors: [], integrityDiffs: [], ignoredIntegrityDiffs: [], unpublishedRelations: [], relationCountWarnings: [],
-      clearings: [], protectedChanges: [], backup: null,
+      clearings: [], protectedChanges: [], backup: null, populatedRelations: 0, relationFallbacks: 0,
       counters: { GET: 0, PUT: 0, POST: 0, retries: 0 }, pending: null
     };
     window.attributeSyncReport = report;
@@ -201,8 +202,9 @@
       });
     }
 
-    async function detail(uid, id, locale, status = 'draft', optional = false) {
-      const data = await request('GET', entryPath(uid, id, locale, status), undefined, optional);
+    async function detail(uid, id, locale, status = 'draft', optional = false, populate = []) {
+      const query = populate.map(name => '&populate[' + encodeURIComponent(name) + ']=true').join('');
+      const data = await request('GET', entryPath(uid, id, locale, status) + query, undefined, optional);
       if (data === null) return null;
       const row = data?.data;
       if (optional && (!row || !Object.keys(row).length)) return null;
@@ -280,8 +282,31 @@
     }
 
     const ids = rows => rows.map(row => row.documentId).sort();
+    function nativeRequired(name, locale, status) {
+      return IGNORED.has(name) || (name === 'product' && locale === 'ru' && status === 'draft');
+    }
+
+    function populatedLinks(raw, def, locale, status) {
+      if (raw === null) return [];
+      const value = raw && typeof raw === 'object' && own(raw, 'data') ? raw.data : raw;
+      if (value === null) return [];
+      const items = (Array.isArray(value) ? value : [value]).map(unwrap);
+      const target = schemas.get(def.target);
+      const localized = target?.pluginOptions?.i18n?.localized === true || target?.isLocalized === true;
+      if (!target || (singleRelation(def) && items.length > 1) ||
+          items.some(item => !validDocumentId(item?.documentId) || !Number.isSafeInteger(item.id) || item.id <= 0 ||
+            (localized ? item.locale !== locale : item.locale != null) ||
+            !own(item, 'publishedAt') ||
+            (target.options?.draftAndPublish === true && (status === 'draft' ? item.publishedAt !== null : !item.publishedAt))) ||
+          new Set(items.map(item => item.documentId)).size !== items.length) return null;
+      return items.map(item => ({ documentId: item.documentId, id: item.id, locale }))
+        .sort((a, b) => a.documentId.localeCompare(b.documentId));
+    }
+
     async function snapshot(locale, status = 'draft') {
-      const row = await detail(UID, attributeId, locale, status, true);
+      const populate = fields.filter(([name, def]) => def.type === 'media' ||
+        (def.type === 'relation' && !nativeRequired(name, locale, status))).map(([name]) => name);
+      const row = await detail(UID, attributeId, locale, status, true, populate);
       if (!row) return null;
       const values = {}, links = {};
       for (const [name, def] of fields) {
@@ -291,8 +316,23 @@
           values[name] = value;
           continue;
         }
-        const info = inlineLinks(row[name], own(row, name), name, def, locale, status);
-        links[name] = await relations(UID, attributeId, name, locale, info.count, status);
+        if (!nativeRequired(name, locale, status) && own(row, name)) {
+          const populated = populatedLinks(row[name], def, locale, status);
+          if (populated !== null) {
+            links[name] = populated;
+            report.populatedRelations++;
+            continue;
+          }
+        }
+        let raw = row[name];
+        if (nativeRequired(name, locale, status) && !(raw && own(raw, 'count'))) {
+          const plain = await detail(UID, attributeId, locale, status);
+          raw = plain[name];
+        }
+        const info = inlineLinks(raw, raw !== undefined, name, def, locale, status);
+        report.relationFallbacks++;
+        links[name] = await relations(UID, attributeId, name, locale,
+          nativeRequired(name, locale, status) ? info.count : (info.count === 0 ? null : info.count), status);
         ensure(!singleRelation(def) || links[name].length <= 1, 'Несколько to-one связей: ' + name);
       }
       const protectedValues = {};
@@ -496,6 +536,13 @@
           'Есть неподтверждённая операция. Откройте Attribute ' + saved.documentId + ' и запустите синхронизацию текущей записи для проверки.');
         ensure(saved.stage === 'publish' && saved.backup?.ru && saved.backup?.kk && Array.isArray(saved.backup.targets),
           'Неподтверждённая операция требует ручной проверки: ' + saved.stage);
+        if (own(saved.backup.ru.relations || {}, 'filtry')) {
+          const def = schemas.get(UID).attributes.filtry;
+          const target = schemas.get(def?.target);
+          ensure(def?.type === 'relation' && def.relation === 'manyToOne' && def.target === 'api::filtry.filtry' &&
+            (target?.pluginOptions?.i18n?.localized === true || target?.isLocalized === true), 'Изменилась схема legacy filtry в журнале');
+          fields = [...fields, ['filtry', def]];
+        }
         const backup = recoveryBackup(saved.backup);
         report.backup = backup;
         report.plan = saved.plan || {};
@@ -736,7 +783,7 @@
     status: 'running', total: 0, checked: 0, matched: 0,
     ruTotal: 0, kkTotal: 0, pairs: 0, ruOnly: 0, kkOnly: 0, relationFallbacks: 0, detailFallbacks: 0,
     sourceLocale: 'ru', targetLocale: 'kk',
-    comparedFields: [], excludedFields: [...EXCLUDED], fieldDifferences: Object.create(null),
+    comparedFields: [], excludedFields: [...EXCLUDED, ...IGNORED], fieldDifferences: Object.create(null),
     differences: [], blocked: [], requests: 0, errors: []
   };
   }
