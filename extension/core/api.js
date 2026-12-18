@@ -4,7 +4,7 @@
   const tm = window.__tm ??= {};
   if (tm.api) return;
 
-  const policy = Object.freeze({max: 2, writeMax: 1, requestsPerSecond: 2, getAttempts: 2, retryBackoffMs: 5000, rateLimitBackoffMs: 30000});
+  const policy = Object.freeze({max: 2, writeMax: 1, getAttempts: 2, retryBackoffMs: 5000, rateLimitBackoffMs: 30000});
   function sleep(ms, signal) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(abortError()); return; }
@@ -49,7 +49,6 @@
     return Math.max(base * 2 ** (attempt - 1), Number.isFinite(ms) ? ms : 0);
   }
   const queue = [];
-  let startGate = Promise.resolve(), nextStart = 0;
   const counters = {requests: 0, retries: 0, peakActive: 0};
   let activeReads = 0, activeWrites = 0, cooldown = 0, timer = null, waveNumber = 0;
   const isRead = job => job.method === 'GET' || job.method === 'HEAD';
@@ -58,7 +57,7 @@
   }
   function stats() {
     const queued = queue.filter(isRead).length;
-    return {...counters, currentLimit: policy.max, requestsPerSecond: policy.requestsPerSecond, writeLimit: policy.writeMax,
+    return {...counters, currentLimit: policy.max, writeLimit: policy.writeMax,
       cooldownMs: Math.max(0, cooldown - Date.now()), active: activeReads, queued, activeWrites, queuedWrites: queue.length - queued};
   }
   function notify(fn, value) { try { fn?.(value); } catch (error) { console.warn('[API]', error); } }
@@ -79,27 +78,10 @@
       pump();
     });
   }
-  function pace(job) {
-    const turn = startGate.then(async () => {
-      guard(job.options, job.init.signal);
-      for (;;) {
-        const delay = Math.max(nextStart - now(), cooldown - Date.now());
-        if (delay <= 0) break;
-        await sleep(Math.min(60000, Math.ceil(delay)), job.init.signal);
-        guard(job.options, job.init.signal);
-      }
-      guard(job.options, job.init.signal);
-      nextStart = now() + 1000 / policy.requestsPerSecond;
-    });
-    startGate = turn.catch(() => {});
-    return turn;
-  }
   async function perform(job) {
-    let started = now();
+    const started = now();
     let timeout, controller, propagate, timedOut = false;
     try {
-      await pace(job);
-      started = now();
       guard(job.options, job.init.signal);
       const headers = new Headers(job.init.headers || {});
       if (!job.path.startsWith('/api/') && job.path !== '/api') {
