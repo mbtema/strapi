@@ -4,7 +4,7 @@
   const tm = window.__tm ??= {};
   if (tm.api) return;
 
-  const policy = Object.freeze({min: 1, start: 2, max: 2, step: 1, growAfterSuccesses: 20, minThroughputGainRatio: .03, underperformingLevelsBeforeLock: 2, requestsPerSecond: 2, writeMax: 1, maxRequestedWriteLimit: 40, getAttempts: 2});
+  const policy = Object.freeze({min: 1, start: 2, max: 2, step: 1, growAfterSuccesses: 20, minThroughputGainRatio: .03, underperformingLevelsBeforeLock: 2, requestsPerSecond: 2, writeMax: 1, maxRequestedWriteLimit: 40, getAttempts: 2, retryBackoffMs: 5000, rateLimitBackoffMs: 30000});
   function sleep(ms, signal) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(abortError()); return; }
@@ -45,7 +45,8 @@
   function retryDelay(response, attempt) {
     const raw = response?.headers?.get('Retry-After');
     const ms = raw == null ? NaN : /^\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw) * 1000 : Date.parse(raw) - Date.now();
-    return Math.max(attempt * 500, Number.isFinite(ms) ? ms : 0);
+    const base = response?.status === 429 ? policy.rateLimitBackoffMs : policy.retryBackoffMs;
+    return Math.max(base * 2 ** (attempt - 1), Number.isFinite(ms) ? ms : 0);
   }
   function createTuning(settings = policy) {
     return {current: settings.start, bestConcurrency: settings.start, bestThroughput: 0, underperformingLevels: 0,
@@ -86,10 +87,13 @@
   const counters = {requests: 0, retries: 0, reductions: 0, increases: 0, peakActive: 0, peakLimit: policy.start};
   let activeReads = 0, activeWrites = 0, cooldown = 0, timer = null, waveNumber = 0;
   const isRead = job => job.method === 'GET' || job.method === 'HEAD';
+  function backoff(response, attempt) {
+    cooldown = Math.max(cooldown, Date.now() + retryDelay(response, attempt));
+  }
   function stats() {
     const queued = queue.filter(isRead).length;
     return {...counters, initialLimit: policy.start, currentLimit: state.current, requestsPerSecond: policy.requestsPerSecond, writeLimit: policy.writeMax, bestConcurrency: state.bestConcurrency,
-      bestThroughput: state.bestThroughput, active: activeReads, queued, activeWrites, queuedWrites: queue.length - queued};
+      bestThroughput: state.bestThroughput, cooldownMs: Math.max(0, cooldown - Date.now()), active: activeReads, queued, activeWrites, queuedWrites: queue.length - queued};
   }
   function notify(fn, value) { try { fn?.(value); } catch (error) { console.warn('[API]', error); } }
   function schedule(job) {
@@ -112,7 +116,12 @@
   function pace(job) {
     const turn = startGate.then(async () => {
       guard(job.options, job.init.signal);
-      while (now() < nextStart) await sleep(Math.ceil(nextStart - now()), job.init.signal);
+      for (;;) {
+        const delay = Math.max(nextStart - now(), cooldown - Date.now());
+        if (delay <= 0) break;
+        await sleep(Math.min(60000, Math.ceil(delay)), job.init.signal);
+        guard(job.options, job.init.signal);
+      }
       guard(job.options, job.init.signal);
       nextStart = now() + 1000 / policy.requestsPerSecond;
     });
@@ -146,14 +155,18 @@
       }
       counters.requests++;
       notify(job.options.onAttempt, {method: job.method, path: job.path, attempt: job.attempt});
+      let response;
       try {
-        const response = await window.fetch(job.path, {...job.init, method: job.method, headers, signal, credentials: 'include', cache: 'no-store', redirect: 'error'});
+        response = await window.fetch(job.path, {...job.init, method: job.method, headers, signal, credentials: 'include', cache: 'no-store', redirect: 'error'});
+        if (transient(response.status)) backoff(response, job.attempt);
         if (typeof response.clone === 'function') await response.clone().arrayBuffer();
         if (job.init.signal?.aborted) throw abortError();
         return {job, response, transient: transient(response.status), duration: now() - started};
       } catch (error) {
         const aborted = job.init.signal?.aborted;
-        return {job, error: aborted ? abortError() : error, transient: !aborted && (timedOut || error?.name !== 'AbortError'), duration: now() - started};
+        const temporary = !aborted && (timedOut || error?.name !== 'AbortError');
+        if (temporary && !transient(response?.status)) backoff(response, job.attempt);
+        return {job, error: aborted ? abortError() : error, transient: temporary, duration: now() - started};
       }
     } catch (error) { return {job, error, transient: false, duration: now() - started}; }
     finally {
@@ -192,7 +205,6 @@
       const results = await Promise.all(batch.map(perform));
       const wallMs = Math.max(1, now() - started), failed = results.filter(x => !x.response?.ok).length;
       const failures = results.filter(x => x.transient);
-      if (failures.length) cooldown = Math.max(cooldown, Date.now() + Math.max(...failures.map(x => retryDelay(x.response, x.job.attempt))));
       if (reading) {
         const sample = {wave: ++waveNumber, concurrency: batch.length, requests: batch.length, success: batch.length - failed, failed,
           transientFailed: failures.length, avgMs: Math.round(results.reduce((sum, x) => sum + x.duration, 0) / batch.length),
@@ -209,7 +221,7 @@
       } else activeWrites = 0;
       for (const result of results) result.job.resolve(result);
       pump();
-    }, Math.max(0, cooldown - Date.now()));
+    }, Math.min(60000, Math.max(0, cooldown - Date.now())));
   }
   async function request(path, init = {}, options = {}) {
     path = endpoint(path);
@@ -231,7 +243,6 @@
       }
       counters.retries++;
       notify(options.onRetry, {method, path, attempt, status: response?.status});
-      await sleep(retryDelay(response, attempt), init.signal);
     }
   }
   async function json(path, init = {}, options = {}) {
