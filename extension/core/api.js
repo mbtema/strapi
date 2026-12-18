@@ -4,7 +4,7 @@
   const tm = window.__tm ??= {};
   if (tm.api) return;
 
-  const policy = Object.freeze({min: 1, start: 4, max: 40, step: 2, growAfterSuccesses: 20, minThroughputGainRatio: .03, underperformingLevelsBeforeLock: 2});
+  const policy = Object.freeze({min: 1, start: 2, max: 2, step: 1, growAfterSuccesses: 20, minThroughputGainRatio: .03, underperformingLevelsBeforeLock: 2, requestsPerSecond: 2, writeMax: 1, maxRequestedWriteLimit: 40, getAttempts: 2});
   function sleep(ms, signal) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(abortError()); return; }
@@ -81,12 +81,14 @@
   }
 
   const state = createTuning(), queue = [];
+  state.tuned = true;
+  let startGate = Promise.resolve(), nextStart = 0;
   const counters = {requests: 0, retries: 0, reductions: 0, increases: 0, peakActive: 0, peakLimit: policy.start};
-  let activeReads = 0, activeWrites = 0, cooldown = 0, timer = null, lastProbe = now(), waveNumber = 0;
+  let activeReads = 0, activeWrites = 0, cooldown = 0, timer = null, waveNumber = 0;
   const isRead = job => job.method === 'GET' || job.method === 'HEAD';
   function stats() {
     const queued = queue.filter(isRead).length;
-    return {...counters, initialLimit: policy.start, currentLimit: state.current, bestConcurrency: state.bestConcurrency,
+    return {...counters, initialLimit: policy.start, currentLimit: state.current, requestsPerSecond: policy.requestsPerSecond, writeLimit: policy.writeMax, bestConcurrency: state.bestConcurrency,
       bestThroughput: state.bestThroughput, active: activeReads, queued, activeWrites, queuedWrites: queue.length - queued};
   }
   function notify(fn, value) { try { fn?.(value); } catch (error) { console.warn('[API]', error); } }
@@ -107,10 +109,22 @@
       pump();
     });
   }
+  function pace(job) {
+    const turn = startGate.then(async () => {
+      guard(job.options, job.init.signal);
+      while (now() < nextStart) await sleep(Math.ceil(nextStart - now()), job.init.signal);
+      guard(job.options, job.init.signal);
+      nextStart = now() + 1000 / policy.requestsPerSecond;
+    });
+    startGate = turn.catch(() => {});
+    return turn;
+  }
   async function perform(job) {
-    const started = now();
+    let started = now();
     let timeout, controller, propagate, timedOut = false;
     try {
+      await pace(job);
+      started = now();
       guard(job.options, job.init.signal);
       const headers = new Headers(job.init.headers || {});
       if (!job.path.startsWith('/api/') && job.path !== '/api') {
@@ -148,7 +162,7 @@
     }
   }
   function widthForWrites() {
-    let width = 0, cap = queue[0].options.writeLimit ?? 1;
+    let width = 0, cap = Math.min(policy.writeMax, queue[0].options.writeLimit ?? 1);
     for (const job of queue) {
       if (isRead(job)) break;
       const next = Math.min(cap, job.options.writeLimit ?? 1);
@@ -164,10 +178,6 @@
       if (activeReads || activeWrites || !queue.length) return;
       if (Date.now() < cooldown) { pump(); return; }
       const reading = isRead(queue[0]);
-      if (reading && state.tuned && now() - lastProbe >= 60000 && queue.filter(isRead).length >= state.current) {
-        state.tuned = false; state.underperformingLevels = 0;
-        state.bestThroughput = 0; state.bestConcurrency = state.current; resetStage(state);
-      }
       const before = state.current;
       let width = 0;
       if (reading) {
@@ -188,7 +198,7 @@
           transientFailed: failures.length, avgMs: Math.round(results.reduce((sum, x) => sum + x.duration, 0) / batch.length),
           wallMs, throughput: batch.length * 1000 / wallMs};
         const decision = tune(state, sample);
-        if (decision.action) lastProbe = now();
+        state.tuned = true;
         if (state.current < before) counters.reductions++;
         if (state.current > before) counters.increases++;
         counters.peakLimit = Math.max(counters.peakLimit, state.current);
@@ -205,9 +215,10 @@
     path = endpoint(path);
     const method = String(init.method || 'GET').toUpperCase();
     if (!['GET','POST','PUT','PATCH','DELETE','HEAD'].includes(method)) throw Error('Недопустимый HTTP-метод');
-    const attempts = method === 'GET' ? options.attempts ?? 3 : 1;
-    if (!Number.isInteger(attempts) || attempts < 1 || attempts > 10) throw Error('Некорректное число попыток');
-    if (options.writeLimit !== undefined && (!Number.isInteger(options.writeLimit) || options.writeLimit < 1 || options.writeLimit > policy.max)) throw Error('Некорректная параллельность записи');
+    const requestedAttempts = method === 'GET' ? options.attempts ?? policy.getAttempts : 1;
+    if (!Number.isInteger(requestedAttempts) || requestedAttempts < 1 || requestedAttempts > 10) throw Error('Некорректное число попыток');
+    const attempts = Math.min(requestedAttempts, policy.getAttempts);
+    if (options.writeLimit !== undefined && (!Number.isInteger(options.writeLimit) || options.writeLimit < 1 || options.writeLimit > policy.maxRequestedWriteLimit)) throw Error('Некорректная параллельность записи');
     if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) throw Error('Некорректный таймаут');
     init = {...init, signal: init.signal ?? options.signal};
     for (let attempt = 1; attempt <= attempts; attempt++) {
