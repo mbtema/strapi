@@ -249,6 +249,7 @@
       integrityDiffs: [],
       ignoredIntegrityDiffs: [],
       unpublishedRelations: [],
+      populatedRelations: 0, relationFallbacks: 0,
       counters: { GET: 0, PUT: 0, POST: 0, retries: 0 },
       pending: null
     };
@@ -292,8 +293,9 @@
       });
     }
 
-    async function detail(uid, id, locale = 'kk', status = 'draft', optional = false) {
-      const data = await request('GET', entryPath(uid, id, locale, status), undefined, optional);
+    async function detail(uid, id, locale = 'kk', status = 'draft', optional = false, populate = []) {
+      const query = populate.map(field => '&populate[' + encodeURIComponent(field) + ']=true').join('');
+      const data = await request('GET', entryPath(uid, id, locale, status) + query, undefined, optional);
       if (data === null) return null;
       const row = data?.data;
       if (optional && (!row || !Object.keys(row).length)) return null;
@@ -346,23 +348,51 @@
       }, { uid, documentId: id, field, locale, status }, report);
     }
 
-    async function links(uid, id, field, locale = 'kk', knownRow = null, status = 'draft') {
-      const row = knownRow || await detail(uid, id, locale, status);
-      const count = row[field]?.count;
-      ensure(Number.isSafeInteger(count) && count >= 0,
-        'Нет точного count ' + uid + '/' + id + '/' + field + '/' + locale);
-      return relations(uid, id, field, locale, count, status);
+    async function readLinks(uid, id, locale, status, row, fields) {
+      const counts = new Map(fields.map(field => {
+        const count = row[field]?.count;
+        ensure(Number.isSafeInteger(count) && count >= 0,
+          'Нет точного count ' + uid + '/' + id + '/' + field + '/' + locale);
+        return [field, count];
+      }));
+      const populate = [...counts].filter(([, count]) => count > 0).map(([field]) => field);
+      const expanded = populate.length ? await detail(uid, id, locale, status, false, populate) : row;
+      ensure(expanded && expanded.id === row.id && expanded.updatedAt === row.updatedAt,
+        'Версия Category изменилась при чтении');
+      const result = {};
+      for (const [field, count] of counts) {
+        if (count === 0) {
+          result[field] = [];
+          continue;
+        }
+        const raw = expanded[field];
+        const value = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;
+        const items = value === null ? [] : Array.isArray(value) ? value : [value];
+        const target = schemas.get(schemas.get(uid)?.attributes?.[field]?.target);
+        if (target && items.length === count &&
+          (!['parent', 'brand'].includes(field) || count <= 1) &&
+          items.every(item => typeof item?.documentId === 'string' && item.documentId &&
+            Number.isSafeInteger(item.id) && item.id > 0 && item.locale === locale &&
+            Object.prototype.hasOwnProperty.call(item, 'publishedAt') &&
+            (target.options?.draftAndPublish !== true || (status === 'draft' ? item.publishedAt === null : !!item.publishedAt))) &&
+          new Set(items.map(item => item.documentId)).size === count) {
+          result[field] = items.map(item => ({documentId: item.documentId, id: item.id, locale}))
+            .sort((a, b) => a.documentId.localeCompare(b.documentId));
+          report.populatedRelations++;
+        } else {
+          report.relationFallbacks++;
+          result[field] = await relations(uid, id, field, locale, count, status);
+        }
+      }
+      return result;
     }
 
     async function rootSnapshot() {
       const ru = await detail(UID, categoryId, 'ru', 'draft', true);
       const kk = await detail(UID, categoryId, 'kk', 'draft', true);
       if (!ru || !kk) throw new RecordBlocked('Отсутствует RU или KK Category');
-      const ruLinks = {}, kkLinks = {};
-      for (const field of FIELDS) {
-        ruLinks[field] = await links(UID, categoryId, field, 'ru', ru);
-        kkLinks[field] = await links(UID, categoryId, field, 'kk', kk);
-      }
+      const ruLinks = await readLinks(UID, categoryId, 'ru', 'draft', ru, FIELDS);
+      const kkLinks = await readLinks(UID, categoryId, 'kk', 'draft', kk, FIELDS);
       return { ru, kk, ruLinks, kkLinks };
     }
 
@@ -588,9 +618,9 @@
             result[key] = null;
             continue;
           }
-          const relationIds = {};
-          for (const field of relationFields)
-            relationIds[field] = idsOf(await links(uid, id, field, locale, row, status));
+          const relationIds = Object.fromEntries(Object.entries(
+            await readLinks(uid, id, locale, status, row, relationFields))
+            .map(([field, rows]) => [field, idsOf(rows)]));
           result[key] = { row, fields: fields(row, uid), relations: relationIds };
         }
       }
