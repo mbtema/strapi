@@ -280,7 +280,8 @@
       const counts = new Map(fields.filter(([, def]) => def.type === 'relation').map(([name, def]) =>
         [name, inlineLinks(row[name], own(row, name), name, def, locale, status).count]));
       const populate = [...counts].filter(([, count]) => count !== 0).map(([name]) => name);
-      const expanded = populate.length ? await detail(UID, productId, locale, status, false, populate) : row;
+      const pages = [...counts.values()].reduce((sum, count) => sum + Math.ceil((count ?? 1) / relationPageSize), 0);
+      const expanded = pages > 1 ? await detail(UID, productId, locale, status, false, populate) : row;
       ensure(expanded.id === row.id && expanded.updatedAt === row.updatedAt, 'Версия Product изменилась при чтении');
       const values = {}, links = {};
       for (const [name, def] of fields) {
@@ -297,7 +298,7 @@
         const target = schemas.get(def.target);
         if (count === 0) {
           links[name] = [];
-        } else if (count !== null && items.length === count && target &&
+        } else if (expanded !== row && count !== null && items.length === count && target &&
           items.every(item => validDocumentId(item?.documentId) && Number.isSafeInteger(item.id) && item.id > 0 &&
             item.locale === locale && own(item, 'publishedAt') &&
             (target.options?.draftAndPublish !== true || (status === 'draft' ? item.publishedAt === null : !!item.publishedAt))) &&
@@ -306,7 +307,7 @@
             .sort((a, b) => a.documentId.localeCompare(b.documentId));
           report.populatedRelations++;
         } else {
-          report.relationFallbacks++;
+          if (expanded !== row) report.relationFallbacks++;
           links[name] = await relations(UID, productId, name, locale, count, status);
         }
         ensure(!singleRelation(def) || links[name].length <= 1, 'Несколько to-one связей: ' + name);
