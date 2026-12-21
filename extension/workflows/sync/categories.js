@@ -33,7 +33,7 @@
     [UID]: new Set(Object.keys(EXCLUDED)),
     [PRODUCT_UID]: new Set(['InStock', 'inStock'])
   };
-  const PAGE_SIZE = 100;
+  const {collectionPageSize, relationPageSize} = window.__tm.api.pagination;
 
   function trackRelation(seen, item, page, total, anomaly) {
     const previous = seen.get(item.documentId);
@@ -50,10 +50,10 @@
 
   async function readRelationPages(read, context, report) {
     try {
-      return await read(PAGE_SIZE, null);
+      return await read(relationPageSize, null);
     } catch (error) {
       if (!error.paginationDuplicate) throw error;
-      const diagnostic = { ...context, from: PAGE_SIZE, to: 97, total: error.relationTotal, status: 'pending' };
+      const diagnostic = { ...context, from: relationPageSize, to: 97, total: error.relationTotal, status: 'pending' };
       (report.paginationFallbacks ||= []).push(diagnostic);
       try {
         const rows = await read(97, error.relationTotal);
@@ -960,7 +960,7 @@
       return failure;
     }
 
-    async function readPages(path, params, validate, expectedCount = null, onPage = () => {}, pageSize = PAGE_SIZE, previousTotal = null) {
+    async function readPages(path, params, validate, expectedCount = null, onPage = () => {}, pageSize = collectionPageSize, previousTotal = null) {
       const rows = [], seen = new Set();
       let total = null, pageCount = null;
       for await (const {data, page} of window.__tm.api.pages(page => {
