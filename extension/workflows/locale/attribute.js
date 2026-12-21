@@ -22,6 +22,7 @@
   window.attributeLocaleSyncerStop = false;
   const report = window.attributeLocaleSyncerReport = {
     startedAt: new Date().toISOString(), stage: 'preflight', requests: 0,
+    populatedRelations: 0, relationFallbacks: 0,
     runId, plan: [], results: [], dependencyRows: [], allowedChangeRows: [], recovery: null, benchmark: [], retries: 0, counters: {GET:0,PUT:0,POST:0}, audit: null, finalAudit: null, relationCountWarnings: []
   };
   const stopped = () => window.attributeLocaleSyncerStop;
@@ -189,8 +190,9 @@
   }
   const localized = type => schemas[type]?.pluginOptions?.i18n?.localized === true || schemas[type]?.isLocalized === true;
   const draftPublish = type => schemas[type]?.options?.draftAndPublish === true;
-  async function detail(type,id,locale,status) {
-    const {json} = await request(`${base}/${type}/${encodeURIComponent(id)}?locale=${locale}&status=${status}`);
+  async function detail(type,id,locale,status,populate=[]) {
+    const query=populate.map(f=>'&populate['+encodeURIComponent(f)+']=true').join('');
+    const {json} = await request(`${base}/${type}/${encodeURIComponent(id)}?locale=${locale}&status=${status}${query}`);
     const d = json.data;
     if (d && typeof d === 'object' && !Array.isArray(d) && Object.keys(d).length === 0) return null;
     assert(d?.documentId === id && (localized(type) ? d.locale === locale : d.locale == null) && Number.isInteger(d.id) && d.id>0 && (!draftPublish(type) || (status === 'draft' ? d.publishedAt === null : typeof d.publishedAt === 'string' && !!d.publishedAt)), `Неподтверждённая версия ${type}/${id}/${locale}/${status}`);
@@ -240,11 +242,44 @@
     return {id:d.id, documentId:d.documentId, locale:d.locale, createdAt:d.createdAt, createdBy:d.createdBy, publishedAt:d.publishedAt, ...(Object.hasOwn(d,'publishedBy') ? {publishedBy:d.publishedBy} : {})};
   }
   const sorted = rows => [...rows].sort((a,b)=>a.documentId.localeCompare(b.documentId));
+  async function snapshotLinks(id,locale,status,d) {
+    const counts=new Map(relFields.map(f=>{
+      const count=d[f]?.count;
+      assert(Number.isInteger(count)&&count>=0,`Нет count ${uid}/${id}/${f}`);
+      return [f,count];
+    }));
+    const candidates=[...counts].filter(([f,count])=>count>0&&!(f==='product'&&locale==='ru'&&status==='draft'));
+    const pages=candidates.reduce((sum,[,count])=>sum+Math.ceil(count/window.__tm.api.pagination.relationPageSize),0);
+    const expanded=pages>1?await detail(uid,id,locale,status,candidates.map(([f])=>f)):null;
+    if(expanded)assert(expanded.id===d.id&&expanded.updatedAt===d.updatedAt,`Версия изменилась ${id}/${locale}/${status}`);
+    const selected=new Set(candidates.map(([f])=>f));
+    return Object.fromEntries(await parallel(relFields,async f=>{
+      const count=counts.get(f);
+      if(!count)return [f,[]];
+      if(expanded&&selected.has(f)){
+        const raw=expanded[f];
+        const value=raw&&typeof raw==='object'&&Object.hasOwn(raw,'data')?raw.data:raw;
+        const rows=value===null?[]:Array.isArray(value)?value:[value];
+        const def=schemas[uid].attributes[f],target=schemas[def.target];
+        if(target&&rows.length===count&&
+          (!['oneToOne','manyToOne'].includes(def.relation)||count<=1)&&
+          rows.every(r=>Number.isInteger(r?.id)&&r.id>0&&typeof r.documentId==='string'&&r.documentId&&
+            (localized(def.target)?r.locale===locale:r.locale==null)&&Object.hasOwn(r,'publishedAt')&&
+            (target.options?.draftAndPublish!==true||(status==='draft'?r.publishedAt===null:typeof r.publishedAt==='string'&&!!r.publishedAt)))&&
+          new Set(rows.map(r=>r.documentId)).size===count){
+          report.populatedRelations++;
+          return [f,rows.map(r=>({id:r.id,documentId:r.documentId,locale:r.locale??null}))];
+        }
+        report.relationFallbacks++;
+      }
+      return [f,await links(uid,id,f,locale,status,count)];
+    }));
+  }
   async function snapshot(id,locale,status) {
     const d = await detail(uid,id,locale,status);
     if (!d) return null;
     assert(Object.keys(d).every(f=>system.has(f) || Object.hasOwn(schemas[uid].attributes,f)), `Неизвестное поле Attribute ${id}/${locale}/${status}`);
-    const relations = Object.fromEntries(await parallel(relFields,async f=>[f,await links(uid,id,f,locale,status,d[f]?.count)]));
+    const relations = await snapshotLinks(id,locale,status,d);
     return {data:d, fields:values(d,schemas[uid].attributes,fields), identity:identity(d), relations};
   }
   async function root(id) {
