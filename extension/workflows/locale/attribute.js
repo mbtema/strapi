@@ -200,7 +200,7 @@
     assert(Number.isInteger(count) && count >= 0, `Нет count ${type}/${id}/${field}`);
     const rows = []; let pages = 1, total = count;
     if (!count) return rows;
-    for await (const {data: json, page} of window.__tm.api.pages(async (page, size) => (await request(`/content-manager/relations/${type}/${id}/${field}?locale=${locale}&status=${status}&page=${page}&pageSize=${size}`)).json, {pageSize:100})) {
+    for await (const {data: json, page} of window.__tm.api.pages(async (page, size) => (await request(`/content-manager/relations/${type}/${id}/${field}?locale=${locale}&status=${status}&page=${page}&pageSize=${size}`)).json, {pageSize:window.__tm.api.pagination.relationPageSize})) {
       const p = json.pagination;
       const knownMismatch = type===uid && field==='product' && locale==='ru' && status==='draft' && count===2 && p?.total===1;
       assert(Array.isArray(json.results) && p?.page === page && (p.total === count || knownMismatch) && Number.isInteger(p.pageCount) && p.pageCount >= 1 && (page === 1 || (pages === p.pageCount && total === p.total)), `Пагинация ${id}/${field}/${locale}/${status}: count=${count}, total=${p?.total}, page=${p?.page}, pageCount=${p?.pageCount}`);
@@ -426,7 +426,7 @@
     const map=new Map();
     let total=null,pages=null,lastId=0;
     const read=async page=>{
-      const params=new URLSearchParams({locale,status:'draft',page:String(page),pageSize:'100',sort:'id:ASC'});
+      const params=new URLSearchParams({locale,status:'draft',page:String(page),pageSize:String(window.__tm.api.pagination.collectionPageSize),sort:'id:ASC'});
       const {json}=await request(base+'/'+uid+'?'+params),p=json.pagination;
       assert(Array.isArray(json.results)&&p?.page===page&&Number.isInteger(p.total)&&p.total>=0&&Number.isInteger(p.pageCount)&&p.pageCount>=0,'Некорректная пагинация '+locale);
       return {rows:json.results,p};
@@ -444,7 +444,7 @@
     for await (const {data, page} of window.__tm.api.pages(async page => {
       const {rows,p}=await read(page);
       return {results:rows,pagination:p};
-    }, {pageSize:100,parallel:true,guard:()=>{if(stopped())throw Object.assign(new Error('Остановлено'),{stopped:true});}})) {
+    }, {pageSize:window.__tm.api.pagination.collectionPageSize,parallel:true,guard:()=>{if(stopped())throw Object.assign(new Error('Остановлено'),{stopped:true});}})) {
       consume({rows:data.results,p:data.pagination},page);
     }
     assert(map.size===total,'Неполная выгрузка '+locale);
