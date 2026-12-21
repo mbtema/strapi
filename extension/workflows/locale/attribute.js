@@ -338,11 +338,14 @@
     return {r};
   }
   async function expectedPublishedLinks(draft,deps){
+    const reads=new Map();
     return Object.fromEntries(await parallel(relFields,async f=>{
       const type=schemas[uid].attributes[f].target;
       const rows=await parallel(draft.relations[f],async rel=>{
         if(!draftPublish(type))return rel;
-        const target=await detail(type,rel.documentId,'kk','published');
+        const key=JSON.stringify([type,rel.documentId]);
+        if(!reads.has(key))reads.set(key,detail(type,rel.documentId,'kk','published'));
+        const target=await reads.get(key);
         if(!target){deps.push({field:f,target:type,documentId:rel.documentId,locale:rel.locale});return null;}
         return {id:target.id,documentId:target.documentId,locale:target.locale??null};
       });
