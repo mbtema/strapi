@@ -147,7 +147,7 @@ async function workflow() {
       ensure(rows.length === total, 'Неполные attributes: ' + id);
       return rows;
     }
-    let rows = await collect(100, false);
+    let rows = await collect(api.pagination.relationPageSize, false);
     if (rows === null) {
       report.paginationFallbacks++;
       console.warn(TAG, 'Повтор пагинации attributes', id, 97);
@@ -210,7 +210,7 @@ async function workflow() {
         params.set('populate[attributes][fields][1]', 'barcode');
       }
       return get(BASE + '?' + params);
-    }, {pageSize: 100, parallel: true, guard, key: row => row.documentId})) {
+    }, {pageSize: api.pagination.collectionPageSize, parallel: true, guard, key: row => row.documentId})) {
       for (const row of rows) {
         validateRow(row, locale);
         ensure(row.id > lastId, 'Нарушен порядок Product: ' + locale);
