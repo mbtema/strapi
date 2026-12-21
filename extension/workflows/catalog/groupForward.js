@@ -92,7 +92,7 @@
     'sourceCategory',
     'targetCategory',
     'error',
-    'verifyStatus'
+    'publishStatus'
   ];
 
   const adminToken = window.__tm?.api?.getToken() || '';
@@ -431,11 +431,13 @@
 
   async function runSequential(tasks, globalProgress) {
     const failures = [];
+    const successfulTasks = [];
     let successes = 0;
     __tm.phase('Публикация товаров', tasks.length);
     for (const task of tasks) {
       const result = await publishTask(task);
       if (result.ok) {
+        successfulTasks.push(task);
         successes++;
         globalProgress.success++;
       } else {
@@ -452,37 +454,7 @@
       globalProgress.completed++;
       __tm.step();
     }
-    return { successes, failures };
-  }
-
-  function buildVerify(
-    groupInfo,
-    sourceState,
-    targetState
-  ) {
-    const missingIds = difference(
-      sourceState.ids,
-      targetState.ids
-    );
-
-    return {
-      groupInfo,
-      sourceState,
-      targetState,
-      missingIds,
-      ok: missingIds.length === 0
-    };
-  }
-
-  function verifyStatusForFailure(
-    failure,
-    verify
-  ) {
-    return verify.targetState.ids.has(
-      failure.productDocumentId
-    )
-      ? 'relation-present-after-error'
-      : 'missing';
+    return { successes, failures, successfulTasks };
   }
 
   function issueKey(row) {
@@ -584,7 +556,7 @@
       configChanges: 0,
       published: 0,
       failed: 0,
-      verifyMismatches: 0
+      issueRows: 0
     };
 
     window.productsCategoryForwardSyncReport =
@@ -630,7 +602,6 @@
         planned: 0,
         published: 0,
         failed: 0,
-        verifyMissing: 0,
         error: ''
       });
 
@@ -654,109 +625,8 @@
 
     const writeResult = await runSequential(tasks, globalProgress);
 
-    let verify;
-
-    try {
-      const [sourceProducts, targetProducts] =
-        await Promise.all([
-          getCategoryProducts(
-            groupInfo.sourceCategory,
-            '[products-category-forward-sync] verify | group ' +
-              groupInfo.number + ' source'
-          ),
-          getCategoryProducts(
-            groupInfo.targetCategory,
-            '[products-category-forward-sync] verify | group ' +
-              groupInfo.number + ' target'
-          )
-        ]);
-
-      verify = buildVerify(
-        groupInfo,
-        {
-          category: groupInfo.sourceCategory,
-          products: sourceProducts,
-          ids: new Set(sourceProducts.keys())
-        },
-        {
-          category: groupInfo.targetCategory,
-          products: targetProducts,
-          ids: new Set(targetProducts.keys())
-        }
-      );
-    } catch (error) {
-      const message =
-        error?.message || String(error);
-
-      groupResults.push({
-        group: groupInfo.number,
-        status: 'verify-read-error',
-        planned: tasks.length,
-        published: writeResult.successes,
-        failed: writeResult.failures.length,
-        verifyMissing: null,
-        error: message
-      });
-
-      const verifyReadErrorRow = {
-        group: groupInfo.number,
-        productDocumentId: '',
-        sourceCategory: groupInfo.sourceCategory.documentId,
-        targetCategory: groupInfo.targetCategory.documentId,
-        error: message,
-        verifyStatus: 'verify-read-error'
-      };
-
-      const verifyReadErrorKey =
-        issueKey(verifyReadErrorRow);
-
-      if (
-        !issueRowKeys.has(
-          verifyReadErrorKey
-        )
-      ) {
-        issueRowKeys.add(
-          verifyReadErrorKey
-        );
-        issueRows.push(
-          verifyReadErrorRow
-        );
-      }
-
-      for (const failure of writeResult.failures) {
-        const row = {
-          group: groupInfo.number,
-          productDocumentId:
-            failure.productDocumentId,
-          sourceCategory:
-            sourceDocumentId(failure),
-          targetCategory:
-            targetDocumentId(failure),
-          error: failure.error,
-          verifyStatus: 'verify-read-error'
-        };
-
-        const key = issueKey(row);
-        if (!issueRowKeys.has(key)) {
-          issueRowKeys.add(key);
-          issueRows.push(row);
-        }
-      }
-
-      console.error(
-        '[products-category-forward-sync] Group ' +
-        groupInfo.number +
-        ': verify read error, перехожу к следующей группе',
-        error
-      );
-
-      continue;
-    }
-
-    for (const task of tasks) {
-      if (verify.targetState.ids.has(task.productDocumentId)) {
-        completedRelations.add(task.productDocumentId + '|' + task.targetCategory.documentId);
-      }
+    for (const task of writeResult.successfulTasks) {
+      completedRelations.add(task.productDocumentId + '|' + task.targetCategory.documentId);
     }
 
     for (const failure of writeResult.failures) {
@@ -769,11 +639,7 @@
         targetCategory:
           targetDocumentId(failure),
         error: failure.error,
-        verifyStatus:
-          verifyStatusForFailure(
-            failure,
-            verify
-          )
+        publishStatus: failure.status
       };
 
       const key = issueKey(row);
@@ -782,72 +648,24 @@
         issueRows.push(row);
       }
     }
-
-    for (const productDocumentId of verify.missingIds) {
-      const row = {
-        group: groupInfo.number,
-        productDocumentId,
-        sourceCategory:
-          groupInfo.sourceCategory.documentId,
-        targetCategory:
-          groupInfo.targetCategory.documentId,
-        error: 'verify mismatch',
-        verifyStatus: 'missing'
-      };
-
-      const key = issueKey(row);
-      if (!issueRowKeys.has(key)) {
-        issueRowKeys.add(key);
-        issueRows.push(row);
-      }
-    }
-
-    const verifyMissing =
-      verify.missingIds.length;
 
     groupResults.push({
       group: groupInfo.number,
-      status:
-        verify.ok
-          ? 'verified'
-          : 'verify-mismatch',
+      status: writeResult.failures.length ? 'publish-error' : 'published',
       planned: tasks.length,
       published: writeResult.successes,
       failed: writeResult.failures.length,
-      verifyMissing,
       error: ''
     });
-
-    const counts =
-      'source=' + verify.sourceState.ids.size +
-      ' | target=' + verify.targetState.ids.size;
-
-    console.log(
-      '[products-category-forward-sync] Group ' +
-      groupInfo.number +
-      ': verify ' +
-      (verify.ok ? 'OK' : 'MISMATCH') +
-      ' | ' + counts +
-      ' | missing relations ' +
-      verifyMissing
-    );
   }
 
   const elapsedMs = Math.round(
     performance.now() - startedAt
   );
 
-  const mismatchGroups =
-    groupResults.filter(
-      item =>
-        item.status === 'verify-mismatch' ||
-        item.status === 'verify-read-error' ||
-        item.status === 'read-error'
-    ).length;
-
   const report = {
     status:
-      issueRows.length || mismatchGroups
+      issueRows.length
         ? 'completed-with-issues'
         : 'completed',
     locale: LOCALE,
@@ -858,7 +676,6 @@
     published: globalProgress.success,
     failed: globalProgress.failed,
     issueRows: issueRows.length,
-    mismatchGroups,
     elapsedMs,
     groupResults
   };
