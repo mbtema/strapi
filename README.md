@@ -9,7 +9,7 @@
 | Скрипт | Функция и архитектура |
 |---|---|
 | [`core/extension.js`](./extension/core/extension.js) | Самостоятельный Tampermonkey loader: запуск из постоянного кеша без проверки GitHub; `forceUpdate()` скачивает проверенный main snapshot (Git Blob SHA) и обновляет кеш. Привилегированный транспорт GitHub/Bitrix, локальный опциональный PAT. |
-| [`core/api.js`](./extension/core/api.js) | Общий Strapi API: Admin JWT, HTTP/JSON, адаптивная очередь чтения, последовательные записи по умолчанию, GET retry, пагинация и статистика. |
+| [`core/api.js`](./extension/core/api.js) | Общий Strapi API: Admin JWT, HTTP/JSON, FIFO (2 чтения / 1 запись), без адаптивности и RPS cap; GET retry/backoff, пагинация и статистика. |
 | [`core/bitrix.js`](./extension/core/bitrix.js) | Чтение карточки товара и оригинальных изображений Bitrix через ограниченный GM-транспорт loader; существующая сессия менеджера. |
 | [`features/common/publisher.js`](./extension/features/common/publisher.js) | Публикация текущей записи по Alt+Enter через штатную кнопку Strapi. |
 | [`features/product/barcodeExtractor.js`](./extension/features/product/barcodeExtractor.js) | Alt+B на карточке Product: читает barcode первого связанного Attribute текущей локали, копирует в буфер и показывает уведомление. |
@@ -38,9 +38,9 @@ UI/UX разделён на `collection` (конкретные карточки)
 
 | Скрипт | Функция и архитектура |
 |---|---|
-| [`extractor/brandActiveProducts.js`](./extension/tools/extractor/brandActiveProducts.js) | Читает все Product-связи открытого Brand, отбирает активные товары и выгружает `documentId` в CSV. |
+| [`extractor/brandActiveProducts.js`](./extension/tools/extractor/brandActiveProducts.js) | Читает Product-связи открытого Brand, пакетами по 50 проверяет active RU Draft и выгружает `documentId` в CSV. |
 | [`extractor/categoryTreeProducts.js`](./extension/tools/extractor/categoryTreeProducts.js) | Рекурсивно обходит дочерние Category, собирает уникальные связанные Products и экспортирует CSV. |
-| [`pusher/brandProductsDeactivate.js`](./extension/tools/pusher/brandProductsDeactivate.js) | Выключает `active` у связанных с Brand товаров: проверка, последовательные небольшие батчи Save/Publish, верификация и CSV результата. |
+| [`pusher/brandProductsDeactivate.js`](./extension/tools/pusher/brandProductsDeactivate.js) | Выключает `active` у связанных с Brand товаров: проверка, последовательные Save/Publish, верификация и CSV результата. |
 | [`pusher/relationCleanup.js`](./extension/tools/pusher/relationCleanup.js) | Очищает скрытые старые Published-связи и дубли ручных Home page product sliders через `set`: preview, выбор, сохранение порядка, проверка; Publish вручную. |
 | [`service/dom.js`](./extension/tools/service/dom.js) | Снимок DOM текущей страницы в буфер обмена, с fallback на стандартное копирование. |
 | [`service/layout.js`](./extension/tools/service/layout.js) | Сопоставляет порядок полей Product/Attribute в UI с `layouts.edit`; dry-run, подтверждённая запись configuration и GET-проверка. |
@@ -51,18 +51,18 @@ UI/UX разделён на `collection` (конкретные карточки)
 
 ## Strapi Admin — Workflows
 
-Launcher (Alt+L → Workflows), реестр — массив `workflows` в `extension/core/manifest.json`. Locale создаёт и публикует недостающие KK без копирования relations; существующие Published/Modified KK не обрабатываются Locale. Sync: Config → подтверждение → последовательная запись KK → проверка каждой записи и CSV, без повторного полного аудита. Не создаёт отсутствующие локали. Общий адаптивный GET scheduler в `core/api.js`; специальные проверки пагинации и fallback `pageSize=100 → 97` при подтверждённом межстраничном дубле остаются в соответствующих workflows.
+Launcher (Alt+L → Workflows), реестр — массив `workflows` в `extension/core/manifest.json`. Locale создаёт и публикует недостающие KK без копирования relations; существующие Published/Modified KK не обрабатываются Locale. Sync: Config → подтверждение → последовательная запись KK → проверка каждой записи и CSV, без повторного полного аудита. Не создаёт отсутствующие локали. Общая фиксированная очередь GET в `core/api.js`; специальные проверки пагинации и fallback `pageSize=100 → 97` при подтверждённом межстраничном дубле остаются в соответствующих workflows.
 
 | Скрипт | Функция и архитектура |
 |---|---|
 | [`locale/product.js`](./extension/workflows/locale/product.js) | Нормализует KK-локали Product: создание, публикация Draft, проверка целостности и зависимостей, журнал, итоговый аудит и CSV. |
 | [`locale/attribute.js`](./extension/workflows/locale/attribute.js) | Нормализует KK-локали Attribute: создание/публикация, проверка записи и Published dependencies, checkpoint, аудит и отчёты. |
 | [`sync/products.js`](./extension/workflows/sync/products.js) | Зеркалирует согласованные поля, media и relations RU → KK, защищает переводы; Config через общий API, проверка каждой изменённой записи и CSV, без полного финального аудита. |
-| [`sync/attributes.js`](./extension/workflows/sync/attributes.js) | Зеркалирует 31 из 37 бизнес-полей, включая media и связи; исключает price, label_sales, isInStock, key, bitrix_id, isGift. Строгий контракт, журнал и проверка целостности. |
+| [`sync/attributes.js`](./extension/workflows/sync/attributes.js) | Зеркалирует 30 бизнес-полей, включая media и связи; исключает price, label_sales, isInStock, key, bitrix_id, isGift и игнорирует legacy filtry. Populate-first снимки с native fallback, журнал и проверка целостности. |
 | [`sync/categories.js`](./extension/workflows/sync/categories.js) | Синхронизирует согласованные поля и связи Category; сохраняет переводы filters_app и productsLabelFilter по ключам, защищает локализованный контент и баннеры. Legacy products, контрольный Publish и проверка целостности. |
 | [`sync/brands.js`](./extension/workflows/sync/brands.js) | Зеркалирует RU Draft → KK четыре поля: brand_country, dynamic, brandPage, productPageBrand, включая вложенные media и relations; защищает остальные поля, выполняет Save/Publish с проверкой, журналом и CSV. |
-| [`catalog/groupForward.js`](./extension/workflows/catalog/groupForward.js) | Переносит недостающие Products из source Category в target по парам, только connect, dry-run и проверка. |
-| [`catalog/groupMirror.js`](./extension/workflows/catalog/groupMirror.js) | Выравнивает Products внутри групп Category, добавляет недостающие связи с проверкой. |
+| [`catalog/groupForward.js`](./extension/workflows/catalog/groupForward.js) | Переносит недостающие Products из source Category в target по парам, только connect, dry-run, последовательная публикация и проверка. |
+| [`catalog/groupMirror.js`](./extension/workflows/catalog/groupMirror.js) | Выравнивает Products внутри групп Category, добавляет недостающие связи с последовательной публикацией и проверкой. |
 | [`catalog/checkNewbies.js`](./extension/workflows/catalog/checkNewbies.js) | Аудит всех RU Product по пяти обязательным полям, нормализация `newFrom1C` с исключениями для подарков и barcode `2000*`; подтверждение, контрольный Save/Publish, последовательная обработка, проверка и CSV `productDocumentId`. |
 | [`catalog/translateCheck.js`](./extension/workflows/catalog/translateCheck.js) | GET-only аудит переводов Product RU → KK по name1, name2, detail_text; исключения для подарков и barcode 2000*, CSV проблемных товаров. |
 
