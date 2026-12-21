@@ -34,7 +34,7 @@
       {onAttempt: () => report.requests++});
   }
   async function read(uid, id, status = 'draft') {
-    const { data } = await request(url(path(uid, id), { locale: LOCALE, status }));
+    const data = await request(url(path(uid, id), { locale: LOCALE, status }));
     ensure(data?.documentId === id && data.locale === LOCALE &&
       (status === 'draft' ? data.publishedAt === null : !!data.publishedAt),
       'Не подтверждена версия ' + status + ': ' + id);
@@ -188,7 +188,7 @@
         const q = {locale: LOCALE, status: 'draft', page, pageSize: collectionPageSize, sort: 'id:ASC'};
         selected.forEach((field, i) => { q['fields[' + i + ']'] = field; });
         for (const [key, value] of filters) q[key] = value;
-        const {data} = await request(url(BASE + UID, q));
+        const data = await request(url(BASE + UID, q));
         const p = pagination(data, page, collectionPageSize);
         if (total === null) { total = p.total; pages = p.pageCount; }
         ensure(p.total === total && p.pageCount === pages, 'Изменилась выборка: ' + phase);
