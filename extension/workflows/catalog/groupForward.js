@@ -146,40 +146,6 @@
     catch (error) { throw Error(label + ': ' + error.message); }
   }
 
-  async function getCategoryDetail(documentId) {
-    const params = new URLSearchParams({ locale: LOCALE });
-    const json = await getJson(
-      '/content-manager/collection-types/' +
-        CATEGORY_UID + '/' +
-        encodeURIComponent(documentId) + '?' +
-        params,
-      'Category ' + documentId
-    );
-
-    const category = json?.data ?? json;
-
-    if (!category?.documentId) {
-      throw new Error(
-        'Category ' + documentId +
-        ': Content Manager не вернул documentId'
-      );
-    }
-
-    if (category.id == null) {
-      throw new Error(
-        'Category ' + documentId +
-        ': Content Manager не вернул numeric id'
-      );
-    }
-
-    return {
-      id: category.id,
-      documentId: category.documentId,
-      bitrixId: category.bitrix_id ?? '',
-      label: categoryLabel(category)
-    };
-  }
-
   async function getCategoryProducts(category, phase) {
     const products = new Map();
     for await (const page of window.__tm.api.pages(async (page, pageSize) => {
@@ -250,50 +216,31 @@
   }
 
   async function resolveCategories() {
-    const uniqueDocumentIds = [
-      ...new Set(
-        FORWARD_SYNC_GROUPS.flatMap(group => [
-          group.source.trim(),
-          group.target.trim()
-        ])
-      )
-    ];
-
-    const entries = await Promise.all(
-      uniqueDocumentIds.map(async documentId => {
-        try {
-          const category = await getCategoryDetail(documentId);
-          return { documentId, category, error: null };
-        } catch (error) {
-          return {
-            documentId,
-            category: null,
-            error: error?.message || String(error)
-          };
-        }
-      })
-    );
-
-    const errors = entries.filter(item => item.error);
-
-    if (errors.length) {
-      console.table(
-        errors.map(item => ({
-          documentId: item.documentId,
-          error: item.error
-        }))
-      );
-
-      throw new Error(
-        '[products-category-forward-sync] Ошибка конфигурации: ' +
-        errors.length +
-        ' category не удалось получить. Write не запущен.'
-      );
+    const ids = [...new Set(FORWARD_SYNC_GROUPS.flatMap(group => [
+      group.source.trim(), group.target.trim()
+    ]))];
+    const requested = new Set(ids);
+    const params = new URLSearchParams({
+      locale: LOCALE, status: 'draft', page: '1', pageSize: String(ids.length)
+    });
+    ids.forEach((id, index) => params.set(`filters[documentId][$in][${index}]`, id));
+    const json = await getJson('/content-manager/collection-types/' + CATEGORY_UID + '?' + params, 'Category configuration');
+    const { rows, total, pageCount } = window.__tm.api.pageInfo(json, 1, ids.length);
+    if (total !== ids.length || pageCount !== 1 || rows.length !== ids.length) {
+      throw Error('Category configuration: неполный список категорий');
     }
-
-    return new Map(
-      entries.map(item => [item.documentId, item.category])
-    );
+    const categories = new Map();
+    for (const row of rows) {
+      if (!requested.has(row.documentId) || categories.has(row.documentId) ||
+          !Number.isSafeInteger(row.id) || row.id <= 0 ||
+          row.locale !== LOCALE || row.publishedAt !== null) {
+        throw Error('Category configuration: некорректная категория ' + row.documentId);
+      }
+      categories.set(row.documentId, {
+        id: row.id, documentId: row.documentId, label: categoryLabel(row)
+      });
+    }
+    return categories;
   }
 
   function buildGroupInfo(group, groupIndex, categories) {
