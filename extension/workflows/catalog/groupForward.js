@@ -9,6 +9,7 @@
   const PRODUCT_UID = 'api::product.product';
   const CATEGORY_UID = 'api::category.category';
   const LOCALE = 'ru';
+  const POPULATE_LIMIT = 1500;
   const PAGE_SIZE = window.__tm.api.pagination.relationPageSize;
 
   const FORWARD_SYNC_GROUPS = [
@@ -233,14 +234,100 @@
     for (const row of rows) {
       if (!requested.has(row.documentId) || categories.has(row.documentId) ||
           !Number.isSafeInteger(row.id) || row.id <= 0 ||
-          row.locale !== LOCALE || row.publishedAt !== null) {
+          row.locale !== LOCALE || row.publishedAt !== null ||
+          !Number.isSafeInteger(row.product?.count) || row.product.count < 0) {
         throw Error('Category configuration: некорректная категория ' + row.documentId);
       }
       categories.set(row.documentId, {
-        id: row.id, documentId: row.documentId, label: categoryLabel(row)
+        id: row.id, documentId: row.documentId, label: categoryLabel(row), productCount: row.product.count
       });
     }
     return categories;
+  }
+
+  function planBatches(categories) {
+    const batches = [];
+    const oversized = [];
+    for (const category of [...categories.values()].sort((a, b) => b.productCount - a.productCount)) {
+      if (category.productCount > POPULATE_LIMIT) {
+        oversized.push(category);
+        continue;
+      }
+      let batch = batches.find(item => item.total + category.productCount <= POPULATE_LIMIT);
+      if (!batch) {
+        batch = {total: 0, categories: []};
+        batches.push(batch);
+      }
+      batch.categories.push(category);
+      batch.total += category.productCount;
+    }
+    return {batches, oversized};
+  }
+
+  async function loadConfigProducts(categories) {
+    const snapshot = new Map();
+    const {batches, oversized} = planBatches(categories);
+    __tm.phase('Чтение связей категорий', batches.length + oversized.length);
+    for (const batch of batches) {
+      if (__tm.st.stop) throw Error('Остановлено');
+      const params = new URLSearchParams({
+        locale: LOCALE, status: 'draft', page: '1',
+        pageSize: String(batch.categories.length), 'populate[product]': 'true'
+      });
+      const expected = new Map(batch.categories.map(category => [category.documentId, category]));
+      batch.categories.forEach((category, index) =>
+        params.set(`filters[documentId][$in][${index}]`, category.documentId));
+      const json = await getJson('/content-manager/collection-types/' + CATEGORY_UID + '?' + params, 'Config populate');
+      const {rows, total, pageCount} = window.__tm.api.pageInfo(json, 1, expected.size);
+      if (total !== expected.size || rows.length !== expected.size || pageCount !== 1) {
+        throw Error('Config: неполная пачка категорий');
+      }
+      for (const row of rows) {
+        const category = expected.get(row.documentId);
+        if (!category || snapshot.has(row.documentId) || row.id !== category.id ||
+            row.locale !== LOCALE || row.publishedAt !== null || !Array.isArray(row.product)) {
+          throw Error('Config: некорректная категория ' + row.documentId);
+        }
+        const ids = new Set(row.product.map(product => product.documentId));
+        if (row.product.length !== category.productCount || ids.size !== row.product.length ||
+            [...ids].some(id => typeof id !== 'string' || !id.trim())) {
+          throw Error('Config: расхождение связей ' + row.documentId);
+        }
+        snapshot.set(row.documentId, ids);
+      }
+      __tm.step();
+    }
+    for (const category of oversized) {
+      if (__tm.st.stop) throw Error('Остановлено');
+      const products = await getCategoryProducts(category, 'Config fallback');
+      const ids = new Set(products.keys());
+      if (ids.size !== category.productCount || [...ids].some(id => typeof id !== 'string' || !id.trim())) {
+        throw Error('Config: расхождение связей ' + category.documentId);
+      }
+      snapshot.set(category.documentId, ids);
+      __tm.step();
+    }
+    if (snapshot.size !== categories.size) throw Error('Config: неполный snapshot');
+    return snapshot;
+  }
+
+  function analyzeSnapshot(groupInfo, snapshot) {
+    const sourceIds = snapshot.get(groupInfo.sourceCategory.documentId);
+    const targetIds = snapshot.get(groupInfo.targetCategory.documentId);
+    const missingIds = difference(sourceIds, targetIds);
+    return {
+      groupInfo,
+      sourceState: {category: groupInfo.sourceCategory, ids: sourceIds},
+      targetState: {category: groupInfo.targetCategory, ids: targetIds},
+      missingIds,
+      tasks: missingIds.map(productDocumentId => ({
+        groupNumber: groupInfo.number,
+        groupLabel: groupInfo.label,
+        productDocumentId,
+        sourceCategory: groupInfo.sourceCategory,
+        targetCategory: groupInfo.targetCategory
+      }))
+    };
   }
 
   function buildGroupInfo(group, groupIndex, categories) {
@@ -517,13 +604,8 @@
     '[products-category-forward-sync] Dry-run всех групп...'
   );
 
-  const dryRuns = [];
-
-  for (const groupInfo of groupInfos) {
-    dryRuns.push(
-      await analyzeGroup(groupInfo, 'dry-run')
-    );
-  }
+  const snapshot = await loadConfigProducts(categories);
+  const dryRuns = groupInfos.map(groupInfo => analyzeSnapshot(groupInfo, snapshot));
 
   const dryRunTable =
     dryRuns.map(dryRunRow);
