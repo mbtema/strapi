@@ -2,7 +2,8 @@
   'use strict';
   const UID = 'api::product.product', ATTR = 'api::attribute.attribute';
   const BASE = '/content-manager/collection-types/', LOCALE = 'ru';
-  const SIZE = 100, CONCURRENCY = window.__tm.api.policy.max, PAUSE = 350;
+  const {collectionPageSize, relationPageSize} = window.__tm.api.pagination;
+  const CONCURRENCY = window.__tm.api.policy.max, PAUSE = 350;
   const KEY = 'tmCheckNewbiesPendingV1', LOCK = '__tmCheckNewbiesRunning', TAG = '[checkNewbies]';
   const TEXT = ['name1'];
   const MEDIA = ['detail_picture'];
@@ -92,7 +93,7 @@
       ensure(rows.length === total && (field !== 'brand' || rows.length <= 1), 'Неполные relations: ' + id);
       return rows;
     }
-    let rows = await collect(SIZE, false);
+    let rows = await collect(relationPageSize, false);
     if (rows === null) {
       report.paginationFallbacks++;
       console.warn(TAG, 'Повтор пагинации', id, field, 97);
@@ -173,13 +174,13 @@
     let pages = 1, prev = 0;
     for await (const {data, page} of window.__tm.api.pages(page => {
       guard();
-      const q = { locale: LOCALE, status: 'draft', page, pageSize: SIZE, sort: 'id:ASC' };
+      const q = { locale: LOCALE, status: 'draft', page, pageSize: collectionPageSize, sort: 'id:ASC' };
       for (const k of MEDIA) q['populate[' + k + '][fields][0]'] = 'id';
       for (const k of REL) q['populate[' + k + '][fields][0]'] = 'documentId';
       q['populate[attributes][fields][1]'] = 'barcode';
       return request(url(BASE + UID, q));
-    }, {pageSize: SIZE, parallel: true, guard})) {
-      const p = pagination(data, page, SIZE);
+    }, {pageSize: collectionPageSize, parallel: true, guard})) {
+      const p = pagination(data, page, collectionPageSize);
       if (page === 1) { report.total = p.total; pages = p.pageCount; }
       ensure(p.total === report.total && p.pageCount === pages, 'Изменилось количество Product');
       const rows = data.results.map(unwrap);
