@@ -267,7 +267,7 @@
   async function loadConfigProducts(categories) {
     const snapshot = new Map();
     const {batches, oversized} = planBatches(categories);
-    __tm.phase('Чтение связей категорий', batches.length + oversized.length);
+    __tm.phase('Конфигурация: чтение связей', batches.length + oversized.length);
     for (const batch of batches) {
       if (__tm.st.stop) throw Error('Остановлено');
       const params = new URLSearchParams({
@@ -351,15 +351,19 @@
     };
   }
 
-  function configRow(analysis) {
-    return {
-      group: analysis.groupInfo.number,
-      name: analysis.groupInfo.name,
-      sourceProducts: analysis.sourceState.ids.size,
-      targetProducts: analysis.targetState.ids.size,
-      missingInTarget: analysis.missingIds.length,
-      toPublish: analysis.tasks.length
-    };
+  function buildPublishPlan(plans) {
+    const products = new Map();
+    for (const plan of plans) {
+      for (const relation of plan.tasks) {
+        let task = products.get(relation.productDocumentId);
+        if (!task) {
+          task = {productDocumentId: relation.productDocumentId, targets: new Map()};
+          products.set(relation.productDocumentId, task);
+        }
+        task.targets.set(relation.targetCategory.documentId, relation.targetCategory);
+      }
+    }
+    return [...products.values()];
   }
 
   async function publishTask(task) {
@@ -373,13 +377,11 @@
 
     const payload = {
       categories: {
-        connect: [
-          {
-            id: task.targetCategory.id,
-            documentId: task.targetCategory.documentId,
-            locale: LOCALE
-          }
-        ],
+        connect: [...task.targets.values()].map(category => ({
+          id: category.id,
+          documentId: category.documentId,
+          locale: LOCALE
+        })),
         disconnect: []
       }
     };
@@ -429,41 +431,17 @@
     };
   }
 
-  async function runSequential(tasks, globalProgress) {
-    const failures = [];
-    const successfulTasks = [];
-    let successes = 0;
-    __tm.phase('Публикация товаров', tasks.length);
+  async function runSequential(tasks) {
+    const results = new Map();
+    __tm.phase('Редакция / Публикация', tasks.length);
     for (const task of tasks) {
+      if (__tm.st.stop) break;
       const result = await publishTask(task);
-      if (result.ok) {
-        successfulTasks.push(task);
-        successes++;
-        globalProgress.success++;
-      } else {
-        globalProgress.failed++;
-        __tm.st.failed++;
-        failures.push({
-          ...task,
-          status: result.status,
-          durationMs: result.durationMs,
-          error: result.error,
-          transient: result.transient
-        });
-      }
-      globalProgress.completed++;
+      results.set(task.productDocumentId, result);
+      if (!result.ok) __tm.st.failed++;
       __tm.step();
     }
-    return { successes, failures, successfulTasks };
-  }
-
-  function issueKey(row) {
-    return [
-      row.group,
-      row.productDocumentId,
-      row.sourceCategory,
-      row.targetCategory
-    ].join('|');
+    return results;
   }
 
   const downloadCSV = (
@@ -508,212 +486,74 @@
     );
   };
 
+  const startedAt = performance.now();
   validateGroupConfig();
-
-  console.log(
-    '[products-category-forward-sync] Проверяю FORWARD_SYNC_GROUPS...'
-  );
-
+  __tm.phase('Конфигурация', 1);
   const categories = await resolveCategories();
-
-  const groupInfos = FORWARD_SYNC_GROUPS.map(
-    (group, index) =>
-      buildGroupInfo(group, index, categories)
-  );
-
-  console.log(
-    '[products-category-forward-sync] Config всех групп...'
-  );
-
+  const groupInfos = FORWARD_SYNC_GROUPS.map((group, index) => buildGroupInfo(group, index, categories));
   const snapshot = await loadConfigProducts(categories);
   const configPlans = groupInfos.map(groupInfo => analyzeSnapshot(groupInfo, snapshot));
-
-  const configTable =
-    configPlans.map(configRow);
-  const configTotal =
-    configPlans.reduce(
-      (sum, analysis) =>
-        sum + analysis.tasks.length,
-      0
-    );
-  const configRelations = configTotal;
-
-  console.table(configTable);
-  console.log(
-    '[products-category-forward-sync] Config: групп ' +
-    groupInfos.length +
-    ', Products к публикации ' +
-    configTotal +
-    ', relations к добавлению ' +
-    configRelations
-  );
-
-  if (configTotal === 0) {
-    const report = {
-      status: 'no-changes',
-      locale: LOCALE,
-      groups: groupInfos.length,
-      configChanges: 0,
-      published: 0,
-      failed: 0,
-      issueRows: 0
-    };
-
-    window.productsCategoryForwardSyncReport =
-      report;
-
-    console.log(
-      '[products-category-forward-sync] Все группы синхронизированы. ' +
-      'Изменений: 0. Publish не выполнялся.'
-    );
-    __tm.finish('Изменений нет');
-    return;
-  }
-
-  if (__tm.st.stop) {
-    __tm.finish('Остановлено');
-    return;
-  }
-
-  const startedAt = performance.now();
-
-  const globalProgress = {
-    total: 0,
-    completed: 0,
-    success: 0,
-    failed: 0
-  };
-
-  const completedRelations = new Set();
-  const groupResults = [];
+  const tasks = buildPublishPlan(configPlans);
+  const configRelations = tasks.reduce((sum, task) => sum + task.targets.size, 0);
+  const results = tasks.length ? await runSequential(tasks) : new Map();
   const issueRows = [];
-  const issueRowKeys = new Set();
-
-  for (const analysis of configPlans) {
-    if (__tm.st.stop) break;
-    const groupInfo = analysis.groupInfo;
-    const tasks = analysis.tasks.filter(task => !completedRelations.has(task.productDocumentId + '|' + task.targetCategory.documentId));
-    globalProgress.total += tasks.length;
-
-    if (!tasks.length) {
-      groupResults.push({
-        group: groupInfo.number,
-        status: 'already-synced',
-        planned: 0,
-        published: 0,
-        failed: 0,
-        error: ''
-      });
-
-      console.log(
-        '[products-category-forward-sync] Group ' +
-        groupInfo.number +
-        ': уже синхронизирована'
-      );
-      continue;
-    }
-
-    const relationCount = tasks.length;
-
-    console.log(
-      '[products-category-forward-sync] Group ' +
-      groupInfo.number +
-      ': publish ' + tasks.length +
-      ' Products | relations +' +
-      relationCount
-    );
-
-    const writeResult = await runSequential(tasks, globalProgress);
-
-    for (const task of writeResult.successfulTasks) {
-      completedRelations.add(task.productDocumentId + '|' + task.targetCategory.documentId);
-    }
-
-    for (const failure of writeResult.failures) {
-      const row = {
-        group: groupInfo.number,
-        productDocumentId:
-          failure.productDocumentId,
-        sourceCategory:
-          sourceDocumentId(failure),
-        targetCategory:
-          targetDocumentId(failure),
-        error: failure.error,
-        publishStatus: failure.status
-      };
-
-      const key = issueKey(row);
-      if (!issueRowKeys.has(key)) {
-        issueRowKeys.add(key);
-        issueRows.push(row);
+  const groupResults = configPlans.map(analysis => {
+    let published = 0;
+    let failed = 0;
+    let pending = 0;
+    for (const relation of analysis.tasks) {
+      const result = results.get(relation.productDocumentId);
+      if (!result) pending++;
+      else if (result.ok) published++;
+      else {
+        failed++;
+        issueRows.push({
+          group: relation.groupNumber,
+          productDocumentId: relation.productDocumentId,
+          sourceCategory: sourceDocumentId(relation),
+          targetCategory: targetDocumentId(relation),
+          error: result.error,
+          publishStatus: result.status
+        });
       }
     }
-
-    groupResults.push({
-      group: groupInfo.number,
-      status: writeResult.failures.length ? 'publish-error' : 'published',
-      planned: tasks.length,
-      published: writeResult.successes,
-      failed: writeResult.failures.length,
-      error: ''
-    });
-  }
-
-  const elapsedMs = Math.round(
-    performance.now() - startedAt
-  );
-
+    return {
+      group: analysis.groupInfo.number,
+      name: analysis.groupInfo.name,
+      sourceProducts: analysis.sourceState.ids.size,
+      targetProducts: analysis.targetState.ids.size,
+      planned: analysis.tasks.length,
+      published,
+      failed,
+      pending
+    };
+  });
+  const published = tasks.filter(task => results.get(task.productDocumentId)?.ok);
+  const failed = tasks.filter(task => results.has(task.productDocumentId) && !results.get(task.productDocumentId).ok);
   const report = {
-    status:
-      issueRows.length
-        ? 'completed-with-issues'
-        : 'completed',
+    status: __tm.st.stop ? 'stopped' : failed.length ? 'completed-with-issues' : tasks.length ? 'completed' : 'no-changes',
     locale: LOCALE,
     groups: groupInfos.length,
-    configChanges: configTotal,
+    configChanges: tasks.length,
     configRelations,
-    planned: globalProgress.total,
-    published: globalProgress.success,
-    failed: globalProgress.failed,
+    planned: tasks.length,
+    published: published.length,
+    failed: failed.length,
+    pending: tasks.length - results.size,
+    publishedRelations: published.reduce((sum, task) => sum + task.targets.size, 0),
+    failedRelations: failed.reduce((sum, task) => sum + task.targets.size, 0),
     issueRows: issueRows.length,
-    elapsedMs,
+    elapsedMs: Math.round(performance.now() - startedAt),
     groupResults
   };
-
-  window.productsCategoryForwardSyncReport =
-    report;
-
-  console.log(
-    '[products-category-forward-sync] Итог'
-  );
-  __tm.finish(__tm.st.stop ? 'Остановлено после текущей группы' : 'Завершено');
+  window.productsCategoryForwardSyncReport = report;
   console.table(groupResults);
-
-  console.log(
-    '[products-category-forward-sync] Готово | config ' +
-    configTotal +
-    ' | planned ' +
-    globalProgress.total +
-    ' | published ' +
-    globalProgress.success +
-    ' | failed ' +
-    globalProgress.failed +
-    ' | problem rows ' +
-    issueRows.length +
-    ' | ' +
-    (elapsedMs / 1000).toFixed(1) +
-    ' sec'
-  );
-
+  console.log('[products-category-forward-sync] Итог', report);
   if (issueRows.length) {
     console.table(issueRows);
-
-    downloadCSV(
-      issueRows,
-      CSV_HEADERS,
-      'products-category-forward-sync-errors.csv'
-    );
+    downloadCSV(issueRows, CSV_HEADERS, 'products-category-forward-sync-errors.csv');
   }
+  __tm.finish(__tm.st.stop ? 'Остановлено' : !tasks.length ? 'Изменений нет' : failed.length ? 'Завершено с ошибками' : 'Завершено');
   } catch (error) {
     __tm.st.failed++;
     __tm.finish('Ошибка: ' + (error?.message || String(error)));
