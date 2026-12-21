@@ -959,7 +959,9 @@
 
   async function scanCategories(render, report) {
     const CATEGORY_LIMIT = window.__tm.api.policy.max;
-    let components, failure = null;
+    let components, schemas, failure = null;
+    report.populatedRelations = 0;
+    report.relationFallbacks = 0;
     const started = Date.now();
     report.performance = {...window.__tm.api.stats(), retries: 0, elapsedMs: 0};
     function guard() {
@@ -1037,15 +1039,16 @@
       }, null, (loaded, total) => render('Чтение RU: ' + loaded + '/' + total, '', { loaded, total }));
     }
 
-    async function detail(id, locale) {
+    async function detail(id, locale, populate = []) {
+      const query = populate.map(field => '&populate[' + encodeURIComponent(field) + ']=true').join('');
       const data = await get('/content-manager/collection-types/' + UID + '/' +
-        encodeURIComponent(id) + '?locale=' + locale + '&status=draft', locale === 'kk');
+        encodeURIComponent(id) + '?locale=' + locale + '&status=draft' + query, locale === 'kk');
       if (data === null && locale === 'kk') return null;
       const row = data?.data;
       if (locale === 'kk' && (!row || !Object.keys(row).length)) return null;
       ensure(row?.documentId === id && row.locale === locale,
         'Неверная Category: ' + id + '/' + locale);
-      for (const field of FIELDS)
+      for (const field of FIELDS.filter(field => !populate.includes(field)))
         ensure(Number.isSafeInteger(row[field]?.count) && row[field].count >= 0,
           'Нет точного count: ' + id + '/' + locale + '/' + field);
       return row;
@@ -1070,6 +1073,40 @@
       return rows;
     }
 
+    async function readLinks(id, locale, row) {
+      const populated = FIELDS.filter(field => row[field].count > 0);
+      const pages = populated.reduce((sum, field) => sum + Math.ceil(row[field].count / relationPageSize), 0);
+      const expanded = pages > 1 ? await detail(id, locale, populated) : null;
+      if (expanded) ensure(expanded.id === row.id && expanded.updatedAt === row.updatedAt,
+        'Версия Category изменилась при чтении');
+      const result = {};
+      for (const field of FIELDS) {
+        const count = row[field].count;
+        if (count === 0) {
+          result[field] = [];
+          continue;
+        }
+        const raw = expanded?.[field];
+        const value = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;
+        const items = value === null ? [] : Array.isArray(value) ? value : [value];
+        const target = schemas.get(TARGET_UID[field]);
+        if (expanded && target && items.length === count &&
+          (!['parent', 'brand'].includes(field) || count <= 1) &&
+          items.every(item => /^[a-zA-Z0-9]+$/.test(item?.documentId || '') &&
+            Number.isSafeInteger(item.id) && item.id > 0 && item.locale === locale &&
+            Object.prototype.hasOwnProperty.call(item, 'publishedAt') &&
+            (target.options?.draftAndPublish !== true || item.publishedAt === null)) &&
+          new Set(items.map(item => item.documentId)).size === count) {
+          result[field] = items.map(item => item.documentId);
+          report.populatedRelations++;
+        } else {
+          if (expanded) report.relationFallbacks++;
+          result[field] = await links(id, field, locale, count);
+        }
+      }
+      return result;
+    }
+
     function diff(ru, kk) {
       const source = new Set(ru), target = new Set(kk);
       return {
@@ -1089,14 +1126,8 @@
       const changes = Object.fromEntries(Object.keys(content).map(name => [name, {
         kind: 'content', before: current[name], after: content[name]
       }]));
-      const deltas = await settled(FIELDS.map(async field => {
-        guard();
-        const [source, target] = await settled([
-          links(id, field, 'ru', ru[field].count),
-          links(id, field, 'kk', kk[field].count)
-        ]);
-        return diff(source, target);
-      }));
+      const [source, target] = await settled([readLinks(id, 'ru', ru), readLinks(id, 'kk', kk)]);
+      const deltas = FIELDS.map(field => diff(source[field], target[field]));
       for (const [index, field] of FIELDS.entries()) {
         const delta = deltas[index];
         if (delta.connect.length || delta.disconnect.length) changes[field] = delta;
@@ -1154,7 +1185,8 @@
       ]);
       ensure(Array.isArray(types?.data) && Array.isArray(parts?.data), 'Не удалось прочитать схемы CMS');
       components = new Map(parts.data.map(part => [part.uid, part]));
-      contentSchema(types.data.find(type => type.uid === UID), components, new Map(types.data.map(type => [type.uid, type])));
+      schemas = new Map(types.data.map(type => [type.uid, type]));
+      contentSchema(schemas.get(UID), components, schemas);
       await scan(render);
       return report;
     } finally {
