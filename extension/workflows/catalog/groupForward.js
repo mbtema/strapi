@@ -351,58 +351,7 @@
     };
   }
 
-  async function analyzeGroup(groupInfo, phase) {
-    const prefix =
-      '[products-category-forward-sync] ' +
-      phase + ' | group ' + groupInfo.number;
-
-    const [sourceProducts, targetProducts] =
-      await Promise.all([
-        getCategoryProducts(
-          groupInfo.sourceCategory,
-          prefix + ' source'
-        ),
-        getCategoryProducts(
-          groupInfo.targetCategory,
-          prefix + ' target'
-        )
-      ]);
-
-    const sourceIds =
-      new Set(sourceProducts.keys());
-    const targetIds =
-      new Set(targetProducts.keys());
-    const missingIds =
-      difference(sourceIds, targetIds);
-
-    const tasks = missingIds.map(
-      productDocumentId => ({
-        groupNumber: groupInfo.number,
-        groupLabel: groupInfo.label,
-        productDocumentId,
-        sourceCategory: groupInfo.sourceCategory,
-        targetCategory: groupInfo.targetCategory
-      })
-    );
-
-    return {
-      groupInfo,
-      sourceState: {
-        category: groupInfo.sourceCategory,
-        products: sourceProducts,
-        ids: sourceIds
-      },
-      targetState: {
-        category: groupInfo.targetCategory,
-        products: targetProducts,
-        ids: targetIds
-      },
-      missingIds,
-      tasks
-    };
-  }
-
-  function dryRunRow(analysis) {
+  function configRow(analysis) {
     return {
       group: analysis.groupInfo.number,
       name: analysis.groupInfo.name,
@@ -601,38 +550,38 @@
   );
 
   console.log(
-    '[products-category-forward-sync] Dry-run всех групп...'
+    '[products-category-forward-sync] Config всех групп...'
   );
 
   const snapshot = await loadConfigProducts(categories);
-  const dryRuns = groupInfos.map(groupInfo => analyzeSnapshot(groupInfo, snapshot));
+  const configPlans = groupInfos.map(groupInfo => analyzeSnapshot(groupInfo, snapshot));
 
-  const dryRunTable =
-    dryRuns.map(dryRunRow);
-  const dryRunTotal =
-    dryRuns.reduce(
+  const configTable =
+    configPlans.map(configRow);
+  const configTotal =
+    configPlans.reduce(
       (sum, analysis) =>
         sum + analysis.tasks.length,
       0
     );
-  const dryRunRelations = dryRunTotal;
+  const configRelations = configTotal;
 
-  console.table(dryRunTable);
+  console.table(configTable);
   console.log(
-    '[products-category-forward-sync] Dry-run: групп ' +
+    '[products-category-forward-sync] Config: групп ' +
     groupInfos.length +
     ', Products к публикации ' +
-    dryRunTotal +
+    configTotal +
     ', relations к добавлению ' +
-    dryRunRelations
+    configRelations
   );
 
-  if (dryRunTotal === 0) {
+  if (configTotal === 0) {
     const report = {
       status: 'no-changes',
       locale: LOCALE,
       groups: groupInfos.length,
-      dryRunChanges: 0,
+      configChanges: 0,
       published: 0,
       failed: 0,
       verifyMismatches: 0
@@ -649,22 +598,8 @@
     return;
   }
 
-  const approved = window.confirm(
-    'Односторонняя синхронизация категорий товаров\n\n' +
-    'Locale: ' + LOCALE + '\n' +
-    'Групп: ' + groupInfos.length + '\n' +
-    'Products к публикации по dry-run: ' +
-    dryRunTotal + '\n' +
-    'Relations к добавлению: ' +
-    dryRunRelations + '\n\n' +
-    'Запустить write + publish?'
-  );
-
-  if (!approved || __tm.st.stop) {
-    console.log(
-      '[products-category-forward-sync] Отменено пользователем'
-    );
-    __tm.finish(__tm.st.stop ? 'Остановлено' : 'Отменено');
+  if (__tm.st.stop) {
+    __tm.finish('Остановлено');
     return;
   }
 
@@ -677,67 +612,15 @@
     failed: 0
   };
 
+  const completedRelations = new Set();
   const groupResults = [];
   const issueRows = [];
   const issueRowKeys = new Set();
 
-  for (const groupInfo of groupInfos) {
+  for (const analysis of configPlans) {
     if (__tm.st.stop) break;
-    console.log(
-      '[products-category-forward-sync] Group ' +
-      groupInfo.number + '/' +
-      groupInfos.length +
-      ': live re-check | ' +
-      groupInfo.label
-    );
-
-    let liveAnalysis;
-
-    try {
-      liveAnalysis = await analyzeGroup(
-        groupInfo,
-        'live re-check'
-      );
-    } catch (error) {
-      const message =
-        error?.message || String(error);
-
-      groupResults.push({
-        group: groupInfo.number,
-        status: 'read-error',
-        planned: 0,
-        published: 0,
-        failed: 0,
-        verifyMissing: null,
-        error: message
-      });
-
-      const row = {
-        group: groupInfo.number,
-        productDocumentId: '',
-        sourceCategory: groupInfo.sourceCategory.documentId,
-        targetCategory: groupInfo.targetCategory.documentId,
-        error: message,
-        verifyStatus: 'group-read-error'
-      };
-
-      const key = issueKey(row);
-      if (!issueRowKeys.has(key)) {
-        issueRowKeys.add(key);
-        issueRows.push(row);
-      }
-
-      console.error(
-        '[products-category-forward-sync] Group ' +
-        groupInfo.number +
-        ': read error, перехожу к следующей группе',
-        error
-      );
-
-      continue;
-    }
-
-    const tasks = liveAnalysis.tasks;
+    const groupInfo = analysis.groupInfo;
+    const tasks = analysis.tasks.filter(task => !completedRelations.has(task.productDocumentId + '|' + task.targetCategory.documentId));
     globalProgress.total += tasks.length;
 
     if (!tasks.length) {
@@ -870,6 +753,12 @@
       continue;
     }
 
+    for (const task of tasks) {
+      if (verify.targetState.ids.has(task.productDocumentId)) {
+        completedRelations.add(task.productDocumentId + '|' + task.targetCategory.documentId);
+      }
+    }
+
     for (const failure of writeResult.failures) {
       const row = {
         group: groupInfo.number,
@@ -963,9 +852,9 @@
         : 'completed',
     locale: LOCALE,
     groups: groupInfos.length,
-    dryRunChanges: dryRunTotal,
-    dryRunRelations,
-    livePlanned: globalProgress.total,
+    configChanges: configTotal,
+    configRelations,
+    planned: globalProgress.total,
     published: globalProgress.success,
     failed: globalProgress.failed,
     issueRows: issueRows.length,
@@ -984,9 +873,9 @@
   console.table(groupResults);
 
   console.log(
-    '[products-category-forward-sync] Готово | dry-run ' +
-    dryRunTotal +
-    ' | live planned ' +
+    '[products-category-forward-sync] Готово | config ' +
+    configTotal +
+    ' | planned ' +
     globalProgress.total +
     ' | published ' +
     globalProgress.success +
