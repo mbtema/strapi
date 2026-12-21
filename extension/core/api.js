@@ -189,7 +189,7 @@
     const rows = data?.results ?? data?.data, p = data?.pagination ?? data?.meta?.pagination;
     const total = Number(p?.total), pageCount = Number(p?.pageCount);
     if (!Array.isArray(rows) || p?.total == null || p?.pageCount == null || (Number(p.page) !== page && !(allowMissingPage && p.page == null)) ||
-        !Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(pageCount) || pageCount < 0 || pageCount > 10000 ||
+        !Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(pageCount) || pageCount < 0 || pageCount > Math.max(1, total) ||
         rows.length > size || (total > 0 ? pageCount < page || !rows.length : rows.length || pageCount > 1)) throw Error('Некорректная пагинация: страница ' + page);
     return {rows, total, pageCount};
   }
