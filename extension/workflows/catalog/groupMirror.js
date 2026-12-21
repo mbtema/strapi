@@ -9,6 +9,7 @@
   const PRODUCT_UID = 'api::product.product';
   const CATEGORY_UID = 'api::category.category';
   const LOCALE = 'ru';
+  const POPULATE_LIMIT = 1500;
   const PAGE_SIZE = window.__tm.api.pagination.relationPageSize;
 
   const MIRROR_SYNC_GROUPS = [
@@ -195,9 +196,9 @@
   const CSV_HEADERS = [
     'group',
     'productDocumentId',
-    'targetCategories',
+    'targetCategory',
     'error',
-    'verifyStatus'
+    'publishStatus'
   ];
 
   const adminToken = window.__tm?.api?.getToken() || '';
@@ -231,56 +232,9 @@
     return value ? value.trim() : category.documentId;
   };
 
-  const difference = (left, right) => {
-    const result = [];
-
-    for (const value of left) {
-      if (!right.has(value)) result.push(value);
-    }
-
-    return result;
-  };
-
-  const targetDocumentIds = task =>
-    task.targetCategories.map(category => category.documentId);
-
   async function getJson(url, label) {
     try { return await window.__tm.api.get(url); }
     catch (error) { throw Error(label + ': ' + error.message); }
-  }
-
-  async function getCategoryDetail(documentId) {
-    const params = new URLSearchParams({ locale: LOCALE });
-    const json = await getJson(
-      '/content-manager/collection-types/' +
-        CATEGORY_UID + '/' +
-        encodeURIComponent(documentId) + '?' +
-        params,
-      'Category ' + documentId
-    );
-
-    const category = json?.data ?? json;
-
-    if (!category?.documentId) {
-      throw new Error(
-        'Category ' + documentId +
-        ': Content Manager не вернул documentId'
-      );
-    }
-
-    if (category.id == null) {
-      throw new Error(
-        'Category ' + documentId +
-        ': Content Manager не вернул numeric id'
-      );
-    }
-
-    return {
-      id: category.id,
-      documentId: category.documentId,
-      bitrixId: category.bitrix_id ?? '',
-      label: categoryLabel(category)
-    };
   }
 
   async function getCategoryProducts(category, phase) {
@@ -298,191 +252,146 @@
   }
 
   function validateGroupConfig() {
-    if (!Array.isArray(MIRROR_SYNC_GROUPS) || !MIRROR_SYNC_GROUPS.length) {
-      throw new Error(
-        '[products-category-mirror-sync] MIRROR_SYNC_GROUPS пуст'
-      );
+    const seen = new Set();
+    if (!MIRROR_SYNC_GROUPS.length) throw Error('MIRROR_SYNC_GROUPS пуст');
+    for (const group of MIRROR_SYNC_GROUPS) {
+      if (!group.name?.trim() || !Array.isArray(group.categories) || group.categories.length < 2) {
+        throw Error('Некорректная группа');
+      }
+      for (const id of group.categories) {
+        if (typeof id !== 'string' || !id.trim() || seen.has(id)) {
+          throw Error('Некорректная или повторная категория ' + id);
+        }
+        seen.add(id);
+      }
     }
-
-    MIRROR_SYNC_GROUPS.forEach((group, index) => {
-      if (
-        !group ||
-        typeof group !== 'object' ||
-        Array.isArray(group) ||
-        typeof group.name !== 'string' ||
-        !group.name.trim() ||
-        !Array.isArray(group.categories) ||
-        group.categories.length < 2 ||
-        group.categories.some(value =>
-          typeof value !== 'string' || !value.trim()
-        )
-      ) {
-        throw new Error(
-          '[products-category-mirror-sync] Некорректная группа #' +
-          (index + 1) +
-          ': нужны name и categories (минимум 2 category documentId)'
-        );
-      }
-
-      if (new Set(group.categories).size !== group.categories.length) {
-        throw new Error(
-          '[products-category-mirror-sync] Группа #' +
-          (index + 1) +
-          ' содержит дубли category documentId'
-        );
-      }
-    });
   }
 
   async function resolveCategories() {
-    const uniqueDocumentIds = [
-      ...new Set(MIRROR_SYNC_GROUPS.flatMap(group => group.categories))
-    ];
-
-    const entries = await Promise.all(
-      uniqueDocumentIds.map(async documentId => {
-        try {
-          const category = await getCategoryDetail(documentId);
-          return { documentId, category, error: null };
-        } catch (error) {
-          return {
-            documentId,
-            category: null,
-            error: error?.message || String(error)
-          };
-        }
-      })
-    );
-
-    const errors = entries.filter(item => item.error);
-
-    if (errors.length) {
-      console.table(
-        errors.map(item => ({
-          documentId: item.documentId,
-          error: item.error
-        }))
-      );
-
-      throw new Error(
-        '[products-category-mirror-sync] Ошибка конфигурации: ' +
-        errors.length +
-        ' category не удалось получить. Write не запущен.'
-      );
+    const ids = [...new Set(MIRROR_SYNC_GROUPS.flatMap(group => group.categories))];
+    const requested = new Set(ids);
+    const params = new URLSearchParams({
+      locale: LOCALE, status: 'draft', page: '1', pageSize: String(ids.length)
+    });
+    ids.forEach((id, index) => params.set(`filters[documentId][$in][${index}]`, id));
+    const json = await getJson('/content-manager/collection-types/' + CATEGORY_UID + '?' + params, 'Category configuration');
+    const { rows, total, pageCount } = window.__tm.api.pageInfo(json, 1, ids.length);
+    if (total !== ids.length || pageCount !== 1 || rows.length !== ids.length) {
+      throw Error('Category configuration: неполный список категорий');
     }
-
-    return new Map(
-      entries.map(item => [item.documentId, item.category])
-    );
-  }
-
-  function buildGroupInfo(group, groupIndex, categories) {
-    const groupCategories = group.categories.map(documentId =>
-      categories.get(documentId)
-    );
-
-    return {
-      index: groupIndex,
-      number: groupIndex + 1,
-      key: 'group-' + (groupIndex + 1),
-      name: group.name.trim(),
-      categories: groupCategories,
-      label:
-        '#' + (groupIndex + 1) + ' ' +
-        group.name.trim() + ' | ' +
-        groupCategories
-          .map(category => category.label)
-          .join(' ↔ ')
-    };
-  }
-
-  async function analyzeGroup(groupInfo, phase) {
-    const prefix =
-      '[products-category-mirror-sync] ' +
-      phase + ' | group ' + groupInfo.number;
-
-    const categoryStates = await Promise.all(
-      groupInfo.categories.map(async (category, index) => {
-        const products = await getCategoryProducts(
-          category,
-          prefix + ' C' + (index + 1)
-        );
-
-        return {
-          category,
-          products,
-          ids: new Set(products.keys())
-        };
-      })
-    );
-
-    const unionIds = new Set();
-
-    for (const state of categoryStates) {
-      for (const productDocumentId of state.ids) {
-        unionIds.add(productDocumentId);
+    const categories = new Map();
+    for (const row of rows) {
+      if (!requested.has(row.documentId) || categories.has(row.documentId) ||
+          !Number.isSafeInteger(row.id) || row.id <= 0 ||
+          row.locale !== LOCALE || row.publishedAt !== null ||
+          !Number.isSafeInteger(row.product?.count) || row.product.count < 0) {
+        throw Error('Category configuration: некорректная категория ' + row.documentId);
       }
-    }
-
-    const tasks = [];
-
-    for (const productDocumentId of unionIds) {
-      const targetCategories = categoryStates
-        .filter(state => !state.ids.has(productDocumentId))
-        .map(state => state.category);
-
-      if (!targetCategories.length) continue;
-
-      tasks.push({
-        groupNumber: groupInfo.number,
-        groupLabel: groupInfo.label,
-        productDocumentId,
-        targetCategories
+      categories.set(row.documentId, {
+        id: row.id, documentId: row.documentId, label: categoryLabel(row), productCount: row.product.count
       });
     }
-
-    const missingByCategory = categoryStates.map(state => ({
-      category: state.category,
-      missing: difference(unionIds, state.ids)
-    }));
-
-    return {
-      groupInfo,
-      categoryStates,
-      unionIds,
-      tasks,
-      missingByCategory
-    };
+    return categories;
   }
 
-  function dryRunRow(analysis) {
-    const counts = analysis.categoryStates
-      .map((state, index) =>
-        'C' + (index + 1) + '=' + state.ids.size
-      )
-      .join(' | ');
+  function planBatches(categories) {
+    const batches = [];
+    const oversized = [];
+    for (const category of [...categories.values()].sort((a, b) => b.productCount - a.productCount)) {
+      if (category.productCount > POPULATE_LIMIT) {
+        oversized.push(category);
+        continue;
+      }
+      let batch = batches.find(item => item.total + category.productCount <= POPULATE_LIMIT);
+      if (!batch) {
+        batch = {total: 0, categories: []};
+        batches.push(batch);
+      }
+      batch.categories.push(category);
+      batch.total += category.productCount;
+    }
+    return {batches, oversized};
+  }
 
-    const missing = analysis.missingByCategory
-      .map((item, index) =>
-        '+C' + (index + 1) + '=' + item.missing.length
-      )
-      .join(' | ');
+  async function loadConfigProducts(categories) {
+    const snapshot = new Map();
+    const {batches, oversized} = planBatches(categories);
+    __tm.phase('Конфигурация: чтение связей', batches.length + oversized.length);
+    for (const batch of batches) {
+      if (__tm.st.stop) throw Error('Остановлено');
+      const params = new URLSearchParams({
+        locale: LOCALE, status: 'draft', page: '1',
+        pageSize: String(batch.categories.length), 'populate[product]': 'true'
+      });
+      const expected = new Map(batch.categories.map(category => [category.documentId, category]));
+      batch.categories.forEach((category, index) =>
+        params.set(`filters[documentId][$in][${index}]`, category.documentId));
+      const json = await getJson('/content-manager/collection-types/' + CATEGORY_UID + '?' + params, 'Config populate');
+      const {rows, total, pageCount} = window.__tm.api.pageInfo(json, 1, expected.size);
+      if (total !== expected.size || rows.length !== expected.size || pageCount !== 1) {
+        throw Error('Config: неполная пачка категорий');
+      }
+      for (const row of rows) {
+        const category = expected.get(row.documentId);
+        if (!category || snapshot.has(row.documentId) || row.id !== category.id ||
+            row.locale !== LOCALE || row.publishedAt !== null || !Array.isArray(row.product)) {
+          throw Error('Config: некорректная категория ' + row.documentId);
+        }
+        const ids = new Set(row.product.map(product => product.documentId));
+        if (row.product.length !== category.productCount || ids.size !== row.product.length ||
+            [...ids].some(id => typeof id !== 'string' || !id.trim())) {
+          throw Error('Config: расхождение связей ' + row.documentId);
+        }
+        snapshot.set(row.documentId, ids);
+      }
+      __tm.step();
+    }
+    for (const category of oversized) {
+      if (__tm.st.stop) throw Error('Остановлено');
+      const products = await getCategoryProducts(category, 'Config fallback');
+      const ids = new Set(products.keys());
+      if (ids.size !== category.productCount || [...ids].some(id => typeof id !== 'string' || !id.trim())) {
+        throw Error('Config: расхождение связей ' + category.documentId);
+      }
+      snapshot.set(category.documentId, ids);
+      __tm.step();
+    }
+    if (snapshot.size !== categories.size) throw Error('Config: неполный snapshot');
+    return snapshot;
+  }
 
-    const missingRelations = analysis.tasks.reduce(
-      (sum, task) => sum + task.targetCategories.length,
-      0
-    );
+  function analyzeSnapshot(groupInfo, snapshot) {
+    const states = groupInfo.categories.map(category => ({category, ids: snapshot.get(category.documentId)}));
+    const union = new Set();
+    for (const state of states) for (const id of state.ids) union.add(id);
+    const tasks = [];
+    for (const state of states) {
+      for (const productDocumentId of union) {
+        if (!state.ids.has(productDocumentId)) tasks.push({
+          groupNumber: groupInfo.number, productDocumentId, targetCategory: state.category
+        });
+      }
+    }
+    return {groupInfo, states, union, tasks};
+  }
 
-    return {
-      group: analysis.groupInfo.number,
-      name: analysis.groupInfo.name,
-      categories: analysis.groupInfo.categories.length,
-      products: counts,
-      union: analysis.unionIds.size,
-      missing,
-      toPublish: analysis.tasks.length,
-      relationsToAdd: missingRelations
-    };
+  function buildGroupInfo(group, index, categories) {
+    return {number: index + 1, name: group.name, categories: group.categories.map(id => categories.get(id))};
+  }
+
+  function buildPublishPlan(plans) {
+    const products = new Map();
+    for (const plan of plans) {
+      for (const relation of plan.tasks) {
+        let task = products.get(relation.productDocumentId);
+        if (!task) {
+          task = {productDocumentId: relation.productDocumentId, targets: new Map()};
+          products.set(relation.productDocumentId, task);
+        }
+        task.targets.set(relation.targetCategory.documentId, relation.targetCategory);
+      }
+    }
+    return [...products.values()];
   }
 
   async function publishTask(task) {
@@ -496,7 +405,7 @@
 
     const payload = {
       categories: {
-        connect: task.targetCategories.map(category => ({
+        connect: [...task.targets.values()].map(category => ({
           id: category.id,
           documentId: category.documentId,
           locale: LOCALE
@@ -550,102 +459,17 @@
     };
   }
 
-  async function runSequential(tasks, globalProgress) {
-    const failures = [];
-    let successes = 0;
-    __tm.phase('Публикация товаров', tasks.length);
+  async function runSequential(tasks) {
+    const results = new Map();
+    __tm.phase('Редакция / Публикация', tasks.length);
     for (const task of tasks) {
+      if (__tm.st.stop) break;
       const result = await publishTask(task);
-      if (result.ok) {
-        successes++;
-        globalProgress.success++;
-      } else {
-        globalProgress.failed++;
-        __tm.st.failed++;
-        failures.push({
-          ...task,
-          status: result.status,
-          durationMs: result.durationMs,
-          error: result.error,
-          transient: result.transient
-        });
-      }
-      globalProgress.completed++;
+      results.set(task.productDocumentId, result);
+      if (!result.ok) __tm.st.failed++;
       __tm.step();
     }
-    return { successes, failures };
-  }
-
-  function buildVerify(groupInfo, categoryStates) {
-    const unionIds = new Set();
-
-    for (const state of categoryStates) {
-      for (const productDocumentId of state.ids) {
-        unionIds.add(productDocumentId);
-      }
-    }
-
-    const missingByCategory =
-      categoryStates.map(state => ({
-        category: state.category,
-        missing: difference(unionIds, state.ids)
-      }));
-
-    const missingByProduct = new Map();
-
-    for (const item of missingByCategory) {
-      for (const productDocumentId of item.missing) {
-        if (!missingByProduct.has(productDocumentId)) {
-          missingByProduct.set(productDocumentId, []);
-        }
-
-        missingByProduct
-          .get(productDocumentId)
-          .push(item.category);
-      }
-    }
-
-    return {
-      groupInfo,
-      categoryStates,
-      unionIds,
-      missingByCategory,
-      missingByProduct,
-      ok: missingByProduct.size === 0
-    };
-  }
-
-  function verifyStatusForFailure(
-    failure,
-    verify
-  ) {
-    const missingTargets =
-      failure.targetCategories.filter(category => {
-        const state = verify.categoryStates.find(
-          item =>
-            item.category.documentId ===
-            category.documentId
-        );
-
-        return !state?.ids.has(
-          failure.productDocumentId
-        );
-      });
-
-    return missingTargets.length
-      ? 'missing:' +
-        missingTargets
-          .map(category => category.documentId)
-          .join('|')
-      : 'relation-present-after-error';
-  }
-
-  function issueKey(row) {
-    return [
-      row.group,
-      row.productDocumentId,
-      row.targetCategories
-    ].join('|');
+    return results;
   }
 
   const downloadCSV = (
@@ -690,457 +514,76 @@
     );
   };
 
-  validateGroupConfig();
-
-  console.log(
-    '[products-category-mirror-sync] Проверяю MIRROR_SYNC_GROUPS...'
-  );
-
-  const categories = await resolveCategories();
-
-  const groupInfos = MIRROR_SYNC_GROUPS.map(
-    (group, index) =>
-      buildGroupInfo(group, index, categories)
-  );
-
-  console.log(
-    '[products-category-mirror-sync] Dry-run всех групп...'
-  );
-
-  const dryRuns = [];
-
-  for (const groupInfo of groupInfos) {
-    dryRuns.push(
-      await analyzeGroup(groupInfo, 'dry-run')
-    );
-  }
-
-  const dryRunTable =
-    dryRuns.map(dryRunRow);
-  const dryRunTotal =
-    dryRuns.reduce(
-      (sum, analysis) =>
-        sum + analysis.tasks.length,
-      0
-    );
-  const dryRunRelations =
-    dryRuns.reduce(
-      (sum, analysis) =>
-        sum +
-        analysis.tasks.reduce(
-          (taskSum, task) =>
-            taskSum +
-            task.targetCategories.length,
-          0
-        ),
-      0
-    );
-
-  console.table(dryRunTable);
-  console.log(
-    '[products-category-mirror-sync] Dry-run: групп ' +
-    groupInfos.length +
-    ', Products к публикации ' +
-    dryRunTotal +
-    ', relations к добавлению ' +
-    dryRunRelations
-  );
-
-  if (dryRunTotal === 0) {
-    const report = {
-      status: 'no-changes',
-      locale: LOCALE,
-      groups: groupInfos.length,
-      dryRunChanges: 0,
-      published: 0,
-      failed: 0,
-      verifyMismatches: 0
-    };
-
-    window.productsCategoryMirrorSyncReport =
-      report;
-
-    console.log(
-      '[products-category-mirror-sync] Все группы синхронизированы. ' +
-      'Изменений: 0. Publish не выполнялся.'
-    );
-    __tm.finish('Изменений нет');
-    return;
-  }
-
-  const approved = window.confirm(
-    'Зеркальная синхронизация категорий товаров\n\n' +
-    'Locale: ' + LOCALE + '\n' +
-    'Групп: ' + groupInfos.length + '\n' +
-    'Products к публикации по dry-run: ' +
-    dryRunTotal + '\n' +
-    'Relations к добавлению: ' +
-    dryRunRelations + '\n\n' +
-    'Запустить write + publish?'
-  );
-
-  if (!approved || __tm.st.stop) {
-    console.log(
-      '[products-category-mirror-sync] Отменено пользователем'
-    );
-    __tm.finish(__tm.st.stop ? 'Остановлено' : 'Отменено');
-    return;
-  }
-
   const startedAt = performance.now();
-
-  const globalProgress = {
-    total: 0,
-    completed: 0,
-    success: 0,
-    failed: 0
-  };
-
-  const groupResults = [];
+  validateGroupConfig();
+  __tm.phase('Конфигурация', 1);
+  const categories = await resolveCategories();
+  const groupInfos = MIRROR_SYNC_GROUPS.map((group, index) => buildGroupInfo(group, index, categories));
+  const snapshot = await loadConfigProducts(categories);
+  const configPlans = groupInfos.map(groupInfo => analyzeSnapshot(groupInfo, snapshot));
+  const tasks = buildPublishPlan(configPlans);
+  const configRelations = tasks.reduce((sum, task) => sum + task.targets.size, 0);
+  const results = tasks.length ? await runSequential(tasks) : new Map();
   const issueRows = [];
-  const issueRowKeys = new Set();
-
-  for (const groupInfo of groupInfos) {
-    if (__tm.st.stop) break;
-    console.log(
-      '[products-category-mirror-sync] Group ' +
-      groupInfo.number + '/' +
-      groupInfos.length +
-      ': live re-check | ' +
-      groupInfo.label
-    );
-
-    let liveAnalysis;
-
-    try {
-      liveAnalysis = await analyzeGroup(
-        groupInfo,
-        'live re-check'
-      );
-    } catch (error) {
-      const message =
-        error?.message || String(error);
-
-      groupResults.push({
-        group: groupInfo.number,
-        status: 'read-error',
-        planned: 0,
-        published: 0,
-        failed: 0,
-        verifyMissing: null,
-        error: message
-      });
-
-      const row = {
-        group: groupInfo.number,
-        productDocumentId: '',
-        targetCategories: '',
-        error: message,
-        verifyStatus: 'group-read-error'
-      };
-
-      const key = issueKey(row);
-      if (!issueRowKeys.has(key)) {
-        issueRowKeys.add(key);
-        issueRows.push(row);
-      }
-
-      console.error(
-        '[products-category-mirror-sync] Group ' +
-        groupInfo.number +
-        ': read error, перехожу к следующей группе',
-        error
-      );
-
-      continue;
-    }
-
-    const tasks = liveAnalysis.tasks;
-    globalProgress.total += tasks.length;
-
-    if (!tasks.length) {
-      groupResults.push({
-        group: groupInfo.number,
-        status: 'already-synced',
-        planned: 0,
-        published: 0,
-        failed: 0,
-        verifyMissing: 0,
-        error: ''
-      });
-
-      console.log(
-        '[products-category-mirror-sync] Group ' +
-        groupInfo.number +
-        ': уже синхронизирована'
-      );
-      continue;
-    }
-
-    const relationCount = tasks.reduce(
-      (sum, task) =>
-        sum + task.targetCategories.length,
-      0
-    );
-
-    console.log(
-      '[products-category-mirror-sync] Group ' +
-      groupInfo.number +
-      ': publish ' + tasks.length +
-      ' Products | relations +' +
-      relationCount
-    );
-
-    const writeResult = await runSequential(tasks, globalProgress);
-
-    let verify;
-
-    try {
-      const categoryStates = await Promise.all(
-        groupInfo.categories.map(
-          async (category, index) => {
-            const products =
-              await getCategoryProducts(
-                category,
-                '[products-category-mirror-sync] verify | group ' +
-                groupInfo.number +
-                ' C' + (index + 1)
-              );
-
-            return {
-              category,
-              products,
-              ids: new Set(products.keys())
-            };
-          }
-        )
-      );
-
-      verify = buildVerify(
-        groupInfo,
-        categoryStates
-      );
-    } catch (error) {
-      const message =
-        error?.message || String(error);
-
-      groupResults.push({
-        group: groupInfo.number,
-        status: 'verify-read-error',
-        planned: tasks.length,
-        published: writeResult.successes,
-        failed: writeResult.failures.length,
-        verifyMissing: null,
-        error: message
-      });
-
-      const verifyReadErrorRow = {
-        group: groupInfo.number,
-        productDocumentId: '',
-        targetCategories: '',
-        error: message,
-        verifyStatus: 'verify-read-error'
-      };
-
-      const verifyReadErrorKey =
-        issueKey(verifyReadErrorRow);
-
-      if (
-        !issueRowKeys.has(
-          verifyReadErrorKey
-        )
-      ) {
-        issueRowKeys.add(
-          verifyReadErrorKey
-        );
-        issueRows.push(
-          verifyReadErrorRow
-        );
-      }
-
-      for (const failure of writeResult.failures) {
-        const row = {
-          group: groupInfo.number,
-          productDocumentId:
-            failure.productDocumentId,
-          targetCategories:
-            targetDocumentIds(failure).join('|'),
-          error: failure.error,
-          verifyStatus: 'verify-read-error'
-        };
-
-        const key = issueKey(row);
-        if (!issueRowKeys.has(key)) {
-          issueRowKeys.add(key);
-          issueRows.push(row);
-        }
-      }
-
-      console.error(
-        '[products-category-mirror-sync] Group ' +
-        groupInfo.number +
-        ': verify read error, перехожу к следующей группе',
-        error
-      );
-
-      continue;
-    }
-
-    for (const failure of writeResult.failures) {
-      const row = {
-        group: groupInfo.number,
-        productDocumentId:
-          failure.productDocumentId,
-        targetCategories:
-          targetDocumentIds(failure).join('|'),
-        error: failure.error,
-        verifyStatus:
-          verifyStatusForFailure(
-            failure,
-            verify
-          )
-      };
-
-      const key = issueKey(row);
-      if (!issueRowKeys.has(key)) {
-        issueRowKeys.add(key);
-        issueRows.push(row);
+  const groupResults = configPlans.map(analysis => {
+    let published = 0;
+    let failed = 0;
+    let pending = 0;
+    for (const relation of analysis.tasks) {
+      const result = results.get(relation.productDocumentId);
+      if (!result) pending++;
+      else if (result.ok) published++;
+      else {
+        failed++;
+        issueRows.push({
+          group: relation.groupNumber,
+          productDocumentId: relation.productDocumentId,
+          targetCategory: relation.targetCategory.documentId,
+          error: result.error,
+          publishStatus: result.status
+        });
       }
     }
-
-    for (
-      const [
-        productDocumentId,
-        missingCategories
-      ] of verify.missingByProduct
-    ) {
-      const row = {
-        group: groupInfo.number,
-        productDocumentId,
-        targetCategories:
-          missingCategories
-            .map(category =>
-              category.documentId
-            )
-            .join('|'),
-        error: 'verify mismatch',
-        verifyStatus: 'missing'
-      };
-
-      const key = issueKey(row);
-      if (!issueRowKeys.has(key)) {
-        issueRowKeys.add(key);
-        issueRows.push(row);
-      }
-    }
-
-    const verifyMissing =
-      [...verify.missingByProduct.values()]
-        .reduce(
-          (sum, missingCategories) =>
-            sum + missingCategories.length,
-          0
-        );
-
-    groupResults.push({
-      group: groupInfo.number,
-      status:
-        verify.ok
-          ? 'verified'
-          : 'verify-mismatch',
-      planned: tasks.length,
-      published: writeResult.successes,
-      failed: writeResult.failures.length,
-      verifyMissing,
-      error: ''
-    });
-
-    const counts =
-      verify.categoryStates
-        .map((state, index) =>
-          'C' + (index + 1) +
-          '=' + state.ids.size
-        )
-        .join(' | ');
-
-    console.log(
-      '[products-category-mirror-sync] Group ' +
-      groupInfo.number +
-      ': verify ' +
-      (verify.ok ? 'OK' : 'MISMATCH') +
-      ' | ' + counts +
-      ' | missing relations ' +
-      verifyMissing
-    );
-  }
-
-  const elapsedMs = Math.round(
-    performance.now() - startedAt
-  );
-
-  const mismatchGroups =
-    groupResults.filter(
-      item =>
-        item.status === 'verify-mismatch' ||
-        item.status === 'verify-read-error' ||
-        item.status === 'read-error'
-    ).length;
-
+    return {
+      group: analysis.groupInfo.number,
+      name: analysis.groupInfo.name,
+      products: analysis.states.map(state => state.ids.size).join(' / '),
+      union: analysis.union.size,
+      planned: analysis.tasks.length,
+      published,
+      failed,
+      pending
+    };
+  });
+  const published = tasks.filter(task => results.get(task.productDocumentId)?.ok);
+  const failed = tasks.filter(task => results.has(task.productDocumentId) && !results.get(task.productDocumentId).ok);
   const report = {
-    status:
-      issueRows.length || mismatchGroups
-        ? 'completed-with-issues'
-        : 'completed',
+    status: __tm.st.stop ? 'stopped' : failed.length ? 'completed-with-issues' : tasks.length ? 'completed' : 'no-changes',
     locale: LOCALE,
     groups: groupInfos.length,
-    dryRunChanges: dryRunTotal,
-    dryRunRelations,
-    livePlanned: globalProgress.total,
-    published: globalProgress.success,
-    failed: globalProgress.failed,
+    configChanges: tasks.length,
+    configRelations,
+    planned: tasks.length,
+    published: published.length,
+    failed: failed.length,
+    pending: tasks.length - results.size,
+    publishedRelations: published.reduce((sum, task) => sum + task.targets.size, 0),
+    failedRelations: failed.reduce((sum, task) => sum + task.targets.size, 0),
     issueRows: issueRows.length,
-    mismatchGroups,
-    elapsedMs,
+    elapsedMs: Math.round(performance.now() - startedAt),
     groupResults
   };
-
-  window.productsCategoryMirrorSyncReport =
-    report;
-
-  console.log(
-    '[products-category-mirror-sync] Итог'
-  );
-  __tm.finish(__tm.st.stop ? 'Остановлено после текущей группы' : 'Завершено');
+  window.productsCategoryMirrorSyncReport = report;
   console.table(groupResults);
-
-  console.log(
-    '[products-category-mirror-sync] Готово | dry-run ' +
-    dryRunTotal +
-    ' | live planned ' +
-    globalProgress.total +
-    ' | published ' +
-    globalProgress.success +
-    ' | failed ' +
-    globalProgress.failed +
-    ' | problem rows ' +
-    issueRows.length +
-    ' | ' +
-    (elapsedMs / 1000).toFixed(1) +
-    ' sec'
-  );
-
+  console.log('[products-category-mirror-sync] Итог', report);
   if (issueRows.length) {
     console.table(issueRows);
-
-    downloadCSV(
-      issueRows,
-      CSV_HEADERS,
-      'products-category-mirror-sync-errors.csv'
-    );
+    downloadCSV(issueRows, CSV_HEADERS, 'products-category-mirror-sync-errors.csv');
   }
+  __tm.finish(__tm.st.stop ? 'Остановлено' : !tasks.length ? 'Изменений нет' : failed.length ? 'Завершено с ошибками' : 'Завершено');
   } catch (error) {
-    __tm.st.failed++;
-    __tm.finish('Ошибка: ' + (error?.message || String(error)));
+    if (!__tm.st.stop) __tm.st.failed++;
+    __tm.finish(__tm.st.stop ? 'Остановлено' : 'Ошибка: ' + (error?.message || String(error)));
     console.error(error);
   } finally {
     if (!__tm.finished) __tm.finish(__tm.st.stop ? 'Остановлено' : 'Завершено');
