@@ -434,7 +434,7 @@
         const langs=localized(types.get(item.uid))?['ru','kk']:['kk'];
         for(const locale of langs) for(const status of ['draft','published']) {
           const key=locale+'/'+status;
-          const row=await detail(item.uid,item.id,locale,status,true);
+          const row=locale==='kk'?item[status]:await detail(item.uid,item.id,locale,status,true);
           snap[key]=targetContent(item.uid,row,locale==='kk'?inverse:new Set());
         }
         result.push({uid:item.uid,id:item.id,inverse:[...inverse],snap});
