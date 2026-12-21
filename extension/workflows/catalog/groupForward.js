@@ -9,7 +9,7 @@
   const PRODUCT_UID = 'api::product.product';
   const CATEGORY_UID = 'api::category.category';
   const LOCALE = 'ru';
-  const PAGE_SIZE = 100;
+  const PAGE_SIZE = window.__tm.api.pagination.relationPageSize;
 
   const FORWARD_SYNC_GROUPS = [
     {
