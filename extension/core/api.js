@@ -4,23 +4,8 @@
   const tm = window.__tm ??= {};
   if (tm.api) return;
 
-  const policy = Object.freeze({max: 2, writeMax: 1, getAttempts: 2, retryBackoffMs: 5000, rateLimitBackoffMs: 30000});
+  const policy = Object.freeze({max: 2, writeMax: 1, getAttempts: 2, retryBackoffMs: 5000, rateLimitBackoffMs: 30000, readTimeoutMs: 30000, writeTimeoutMs: 60000});
   const pagination = Object.freeze({collectionPageSize: 500, relationPageSize: 100, maxPageSize: 1000});
-  function sleep(ms, signal) {
-    return new Promise((resolve, reject) => {
-      if (signal?.aborted) { reject(abortError()); return; }
-      const abort = () => {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', abort);
-        reject(abortError());
-      };
-      const timer = setTimeout(() => {
-        signal?.removeEventListener('abort', abort);
-        resolve();
-      }, ms);
-      signal?.addEventListener('abort', abort, {once: true});
-    });
-  }
   const now = () => performance.now();
   const transient = status => status === 408 || status === 429 || status >= 500 && status <= 599;
   const abortError = () => new DOMException('Запрос отменён', 'AbortError');
@@ -50,7 +35,7 @@
     return Math.max(base * 2 ** (attempt - 1), Number.isFinite(ms) ? ms : 0);
   }
   const queue = [];
-  const counters = {requests: 0, retries: 0, peakActive: 0};
+  const counters = {requests: 0, retries: 0, peakActive: 0, success: 0, failed: 0, durationMs: 0, pages: 0, records: 0};
   let activeReads = 0, activeWrites = 0, cooldown = 0, timer = null, waveNumber = 0;
   const isRead = job => job.method === 'GET' || job.method === 'HEAD';
   function backoff(response, attempt) {
@@ -82,6 +67,7 @@
   async function perform(job) {
     const started = now();
     let timeout, controller, propagate, timedOut = false;
+    let sent = false;
     try {
       guard(job.options, job.init.signal);
       const headers = new Headers(job.init.headers || {});
@@ -93,7 +79,7 @@
       if (!headers.has('Accept')) headers.set('Accept', 'application/json');
       if (typeof job.init.body === 'string' && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
       let signal = job.init.signal;
-      if (job.options.timeoutMs) {
+      {
         controller = new AbortController();
         const original = signal;
         propagate = () => controller.abort(original?.reason ?? abortError());
@@ -102,6 +88,7 @@
         signal = controller.signal;
         timeout = setTimeout(() => {timedOut = true; controller.abort(new DOMException('Превышено время ожидания', 'TimeoutError'));}, job.options.timeoutMs);
       }
+      sent = true;
       counters.requests++;
       notify(job.options.onAttempt, {method: job.method, path: job.path, attempt: job.attempt});
       let response;
@@ -110,12 +97,12 @@
         if (transient(response.status)) backoff(response, job.attempt);
         if (typeof response.clone === 'function') await response.clone().arrayBuffer();
         if (job.init.signal?.aborted) throw abortError();
-        return {job, response, transient: transient(response.status), duration: now() - started};
+        return {job, response, sent, transient: transient(response.status), duration: now() - started};
       } catch (error) {
         const aborted = job.init.signal?.aborted;
         const temporary = !aborted && (timedOut || error?.name !== 'AbortError');
         if (temporary && !transient(response?.status)) backoff(response, job.attempt);
-        return {job, error: aborted ? abortError() : error, transient: temporary, duration: now() - started};
+        return {job, error: aborted ? abortError() : timedOut ? new DOMException('Превышено время ожидания: ' + job.method + ' ' + job.path, 'TimeoutError') : error, sent, transient: temporary, duration: now() - started};
       }
     } catch (error) { return {job, error, transient: false, duration: now() - started}; }
     finally {
@@ -141,12 +128,17 @@
         counters.peakActive = Math.max(counters.peakActive, activeReads);
       } else activeWrites = batch.length;
       const results = await Promise.all(batch.map(perform));
-      const wallMs = Math.max(1, now() - started), failed = results.filter(x => !x.response?.ok).length;
-      const failures = results.filter(x => x.transient);
+      const wallMs = Math.max(1, now() - started), sent = results.filter(x => x.sent);
+      const failed = sent.filter(x => !x.response?.ok).length;
+      const failures = sent.filter(x => x.transient);
+      const duration = sent.reduce((sum, x) => sum + x.duration, 0);
+      counters.success += sent.length - failed;
+      counters.failed += failed;
+      counters.durationMs += duration;
       if (reading) {
-        const entry = {wave: ++waveNumber, batchSize: batch.length, requests: batch.length, success: batch.length - failed, failed,
-          transientFailed: failures.length, avgMs: Math.round(results.reduce((sum, x) => sum + x.duration, 0) / batch.length),
-          wallMs, throughput: batch.length * 1000 / wallMs};
+        const entry = {wave: ++waveNumber, batchSize: batch.length, requests: sent.length, success: sent.length - failed, failed,
+          transientFailed: failures.length, avgMs: Math.round(duration / Math.max(1, sent.length)),
+          wallMs, throughput: sent.length * 1000 / wallMs};
         activeReads = 0;
         for (const fn of new Set(batch.map(x => x.options.onWave).filter(Boolean))) notify(fn, entry);
       } else activeWrites = 0;
@@ -162,13 +154,17 @@
     if (!Number.isInteger(requestedAttempts) || requestedAttempts < 1 || requestedAttempts > 10) throw Error('Некорректное число попыток');
     const attempts = Math.min(requestedAttempts, policy.getAttempts);
     if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) throw Error('Некорректный таймаут');
+    options = {...options, timeoutMs: options.timeoutMs ?? (method === 'GET' || method === 'HEAD' ? policy.readTimeoutMs : policy.writeTimeoutMs)};
     init = {...init, signal: init.signal ?? options.signal};
     for (let attempt = 1; attempt <= attempts; attempt++) {
       guard(options, init.signal);
       const result = await schedule({path, method, init, options, attempt});
       const {response, error} = result;
       if (!result.transient || attempt === attempts) {
-        if (error) throw error;
+        if (error) {
+          if (error.name === 'AbortError' || error.name === 'TimeoutError') throw error;
+          throw Error(method + ' ' + path + ': ' + error.message, {cause: error});
+        }
         return response;
       }
       counters.retries++;
@@ -219,6 +215,8 @@
           }
         }
         loaded += p.rows.length;
+        counters.pages++;
+        counters.records += p.rows.length;
         yield {data, page: number, ...p};
       }
       page += width;
@@ -230,11 +228,12 @@
     const result = [];
     for await (const page of pages((number, size) => {
       const url = new URL(path, location.origin);
+      if (!publicApi && /^\/content-manager\/collection-types\/[^/]+$/.test(url.pathname) && !url.searchParams.has('status')) url.searchParams.set('status', 'draft');
       url.searchParams.set(publicApi ? 'pagination[page]' : 'page', number);
       url.searchParams.set(publicApi ? 'pagination[pageSize]' : 'pageSize', size);
       if (publicApi) url.searchParams.set('pagination[withCount]', 'true');
       return json(url.href, {}, options);
-    }, {parallel: true, ...options, key: options.key ?? (row => row.documentId ?? row.id)})) {
+    }, {parallel: true, pageSize: pagination.collectionPageSize, ...options, key: options.key ?? (row => row.documentId ?? row.id)})) {
       result.push(...page.rows); options.onPage?.(result.length, page.total);
     }
     return result;
