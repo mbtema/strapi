@@ -175,6 +175,7 @@
       finishedAt: null, plan: {}, skipped: [], operations: [], published: [],
       errors: [], integrityDiffs: [], ignoredIntegrityDiffs: [], unpublishedRelations: [], relationCountWarnings: [],
       clearings: [], protectedChanges: [], backup: null,
+      populatedRelations: 0, relationFallbacks: 0,
       counters: { GET: 0, PUT: 0, POST: 0, retries: 0 }, pending: null
     };
     window.productSyncReport = report;
@@ -205,8 +206,9 @@
       });
     }
 
-    async function detail(uid, id, locale, status = 'draft', optional = false) {
-      const data = await request('GET', entryPath(uid, id, locale, status), undefined, optional);
+    async function detail(uid, id, locale, status = 'draft', optional = false, populate = []) {
+      const query = populate.map(name => '&populate[' + encodeURIComponent(name) + ']=true').join('');
+      const data = await request('GET', entryPath(uid, id, locale, status) + query, undefined, optional);
       if (data === null) return null;
       const row = data?.data;
       if (optional && (!row || !Object.keys(row).length)) return null;
@@ -275,6 +277,11 @@
     async function snapshot(locale, status = 'draft') {
       const row = await detail(UID, productId, locale, status, true);
       if (!row) return null;
+      const counts = new Map(fields.filter(([, def]) => def.type === 'relation').map(([name, def]) =>
+        [name, inlineLinks(row[name], own(row, name), name, def, locale, status).count]));
+      const populate = [...counts].filter(([, count]) => count !== 0).map(([name]) => name);
+      const expanded = populate.length ? await detail(UID, productId, locale, status, false, populate) : row;
+      ensure(expanded.id === row.id && expanded.updatedAt === row.updatedAt, 'Версия Product изменилась при чтении');
       const values = {}, links = {};
       for (const [name, def] of fields) {
         if (def.type !== 'relation') {
@@ -283,8 +290,25 @@
           values[name] = value;
           continue;
         }
-        const info = inlineLinks(row[name], own(row, name), name, def, locale, status);
-        links[name] = await relations(UID, productId, name, locale, info.count, status);
+        const count = counts.get(name);
+        const raw = expanded[name];
+        const value = raw && typeof raw === 'object' && own(raw, 'data') ? raw.data : raw;
+        const items = (value === null ? [] : Array.isArray(value) ? value : [value]).map(unwrap);
+        const target = schemas.get(def.target);
+        if (count === 0) {
+          links[name] = [];
+        } else if (count !== null && items.length === count && target &&
+          items.every(item => validDocumentId(item?.documentId) && Number.isSafeInteger(item.id) && item.id > 0 &&
+            item.locale === locale && own(item, 'publishedAt') &&
+            (target.options?.draftAndPublish !== true || (status === 'draft' ? item.publishedAt === null : !!item.publishedAt))) &&
+          new Set(items.map(item => item.documentId)).size === items.length) {
+          links[name] = items.map(item => ({documentId: item.documentId, id: item.id, locale}))
+            .sort((a, b) => a.documentId.localeCompare(b.documentId));
+          report.populatedRelations++;
+        } else {
+          report.relationFallbacks++;
+          links[name] = await relations(UID, productId, name, locale, count, status);
+        }
         ensure(!singleRelation(def) || links[name].length <= 1, 'Несколько to-one связей: ' + name);
       }
       const protectedValues = {};
