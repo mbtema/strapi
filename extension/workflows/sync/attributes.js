@@ -3,7 +3,7 @@
 
   const TAG = '[attributeSync]';
   const UID = 'api::attribute.attribute';
-  const PAGE_SIZE = 100;
+  const {collectionPageSize, relationPageSize} = window.__tm.api.pagination;
 
   function trackRelation(seen, item, page, total, anomaly) {
     const previous = seen.get(item.documentId);
@@ -20,10 +20,10 @@
 
   async function readRelationPages(read, context, report) {
     try {
-      return await read(PAGE_SIZE, null);
+      return await read(relationPageSize, null);
     } catch (error) {
       if (!error.paginationDuplicate) throw error;
-      const diagnostic = { ...context, from: PAGE_SIZE, to: 97, total: error.relationTotal, status: 'pending' };
+      const diagnostic = { ...context, from: relationPageSize, to: 97, total: error.relationTotal, status: 'pending' };
       (report.paginationFallbacks ||= []).push(diagnostic);
       try {
         const rows = await read(97, error.relationTotal);
@@ -846,7 +846,7 @@
       return typeof value === 'string' && /^[a-z0-9]+$/i.test(value);
     }
 
-    async function readPages(path, params, validate, expectedCount = null, onPage = () => {}, parallel = false, pageSize = PAGE_SIZE, previousTotal = null) {
+    async function readPages(path, params, validate, expectedCount = null, onPage = () => {}, parallel = false, pageSize = collectionPageSize, previousTotal = null) {
       const rows = [], seen = new Set();
       let total = null, pageCount = null;
       async function load(page) {
