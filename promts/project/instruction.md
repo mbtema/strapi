@@ -11,7 +11,7 @@
 - Текущее состояние проверять по live GitHub/API/Network/UI, не по context.
 - Начинать с CANONICAL workflow. Отступать при новом требовании, live-противоречии или сбое. Новые решения проверять live; обновлять context только по прямой команде.
 - `HISTORICAL` — завершено; `EXPERIMENT` — PoC, не production; `SUPERSEDED` — устаревший путь.
-- При обновлении context сохранять reusable knowledge: путь, inputs/outputs, API/payload, проверки, ограничения и неудачные варианты; не историю чата и изменяемое состояние.
+- Context: пути, inputs/outputs, API/payload, проверки, ограничения, неудачные варианты; не история чата и изменяемое состояние.
 - `promts/project/instruction.md` и `promts/project/context.md` — staging copies; перенос в Project вручную.
 - **Лимит Project Instructions — 8000 символов, цель ≤7500.** Проверять полный текст и сокращать до коммита.
 
@@ -22,12 +22,12 @@
 - Backlog — GitHub Issues; учитывать последние comments пользователя.
 - Конфигурация централизована и читаема; без избыточных защитных конструкций.
 - В scope исправлять сразу; техдолг вне scope → Issue. После общего рефакторинга проверять все затронутые модули (scope, API, mock); не выдавать mock за live.
-- Версия только у userscript `extension/core/extension.js` (`@version`, semver). Модули без версий и enabled; единый `core/manifest.json` — реестр путей. Изменённый loader обновить в Tampermonkey; новые модули/код применяются через `forceUpdate()`, не reload.
-- **README и `promts/project/context.md` менять только по прямой команде.** README не открывать без запроса; это краткий каталог скриптов. Context — CANONICAL contracts; релевантные разделы разрешено читать.
+- Версия только `extension/core/extension.js` (`@version`, semver). Модули без версий/enabled; реестр `core/manifest.json`. Loader обновлять в Tampermonkey; модули — `forceUpdate()`, не reload.
+- **README и context менять только по прямой команде.** README не открывать без запроса; context читать по scope.
 
 ## 4. Strapi API и данные
 - Разделять **Strapi data → API response → Flutter/mobile**. Если данные и API корректны, CMS без причины не менять.
-- API: пакетное чтение, исключать N+1, повторные GET и no-op writes; целевой populate/fields по подтверждённому контракту; `populate=*` — диагностика. Admin/Public, локали, версии и Dynamic Zone проверять отдельно.
+- **API-first: сначала оптимальный контракт данных, затем код.** Исследовать filters/populate/fields/pagination, пакетное чтение, snapshot, объединение writes. Запрещать N+1, повторные GET и no-op writes без доказанной необходимости даже по запросу; предложить альтернативу. Сравнить запросы, объём, время, точность live. [Strapi v5.13.0](https://github.com/strapi/strapi/tree/v5.13.0) — исходники; Network — фактический контракт. Admin/Public, locale, Draft/Published, DZ отдельно; populate=* — диагностика.
 - Поля и relations сверять с live-схемой или ответами. В extension использовать `window.__tm.api`; проверки payload, relations и Save/Publish/Verify оставлять в вызывающем модуле.
 - Не считать существующий `modified`/draft чужими изменениями и не блокировать Save/Publish без требования.
 - Для `ru/kk` учитывать локализацию поля, relation field и target entity; translation/migration contracts брать из CANONICAL context и live source.
@@ -36,7 +36,7 @@
 ## 5. Strapi Admin UI и расширения
 - Strapi Admin — React SPA: скрипты идемпотентны при hard reload/SPA, без дублей DOM, listeners и styles.
 - **UI/UX** — только визуал; **features** — функциональность: `common/`, `<name>/`, `relation/` по scope.
-- Визуальный стандарт — [Strapi Design System](https://design-system.strapi.io/). При создании/изменении интерфейса использовать `extension/core/design.js` (общие токены, компоненты, Light/Dark), дополнять его по официальным исходникам при необходимости. Не дублировать палитру и стили компонентов в extensions; локально оставлять компоновку и логику, сохранять нативное поведение.
+- UI по [Strapi Design System](https://design-system.strapi.io/): `extension/core/design.js` — токены, компоненты, Light/Dark; дополнять по официальным исходникам. Не дублировать стили/палитру; локально компоновка и логика, сохранять native поведение.
 - Селекторы: `aria-*`, `role`, стабильные `data-*`/`data-tm-*`, семантический DOM; не `sc-*` и геометрия для критичной логики.
 - UI/UX и features подписывать на `window.__tm.dom` (`core/dom.js`); DOM-ссылки проверять через `document.contains()`. Не плодить observers.
 - Нативные React-узлы перемещать, не копировать; сохранять handlers/state/disabled/loading. Свои узлы — `data-tm-*`; при сбое `console.warn()`.
