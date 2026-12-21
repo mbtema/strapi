@@ -1146,7 +1146,7 @@ CANONICAL run:
 9. Финальный summary всегда; при failed/read/verify проблемах автоматически скачать CSV `group,productDocumentId,sourceCategory,targetCategory,error,verifyStatus`.
 10. Report сохраняется в `window.productsCategoryForwardSyncReport`.
 
-Legacy adaptive write waves используют `window.__tm.api.tune()` с настройками workflow; эти настройки описывают запрошенную, а не фактическую параллельность (core/api.js ограничивает writes до 1). Параметры workflow: старт 10, шаг 5, min 5, max 40, оценка ступени после 20 успешных requests, новая ступень должна улучшить best throughput минимум на 3%, после двух подряд неулучшающих ступеней rollback/lock на best concurrency; найденный уровень переносится между groups. На `429`/`5xx`/network error concurrency снижается и benchmark перезапускается. `POST actions/publish` автоматически не ретраить.
+Публикация последовательная (один Product за раз), без adaptive waves/tuning; `POST actions/publish` автоматически не ретраить. Общий cooldown API сохраняется. Progress, failures и финальная проверка сохраняются.
 
 Current configured forward-sync groups не дублировать в context: source of truth — live `FORWARD_SYNC_GROUPS` в `extension/workflows/catalog/groupForward.js`.
 
