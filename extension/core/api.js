@@ -97,6 +97,7 @@
         if (transient(response.status)) backoff(response, job.attempt);
         if (typeof response.clone === 'function') await response.clone().arrayBuffer();
         if (job.init.signal?.aborted) throw abortError();
+        if (timedOut) throw new DOMException('Превышено время ожидания', 'TimeoutError');
         return {job, response, sent, transient: transient(response.status), duration: now() - started};
       } catch (error) {
         const aborted = job.init.signal?.aborted;
@@ -150,9 +151,10 @@
     path = endpoint(path);
     const method = String(init.method || 'GET').toUpperCase();
     if (!['GET','POST','PUT','PATCH','DELETE','HEAD'].includes(method)) throw Error('Недопустимый HTTP-метод');
+    if (/^\/api(?:\/|$)/.test(path) && (method !== 'GET' || !/^\/api\/brands\/[^/?]+(?:\?|$)/.test(path))) throw Error('Public API доступен только для чтения бренда');
     const requestedAttempts = method === 'GET' ? options.attempts ?? policy.getAttempts : 1;
-    if (!Number.isInteger(requestedAttempts) || requestedAttempts < 1 || requestedAttempts > 10) throw Error('Некорректное число попыток');
-    const attempts = Math.min(requestedAttempts, policy.getAttempts);
+    if (!Number.isInteger(requestedAttempts) || requestedAttempts < 1 || requestedAttempts > policy.getAttempts) throw Error('Некорректное число попыток');
+    const attempts = requestedAttempts;
     if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) throw Error('Некорректный таймаут');
     options = {...options, timeoutMs: options.timeoutMs ?? (method === 'GET' || method === 'HEAD' ? policy.readTimeoutMs : policy.writeTimeoutMs)};
     init = {...init, signal: init.signal ?? options.signal};
@@ -162,7 +164,7 @@
       const {response, error} = result;
       if (!result.transient || attempt === attempts) {
         if (error) {
-          if (error.name === 'AbortError' || error.name === 'TimeoutError') throw error;
+          if (!result.sent || error.name === 'AbortError' || error.name === 'TimeoutError') throw error;
           throw Error(method + ' ' + path + ': ' + error.message, {cause: error});
         }
         return response;
@@ -224,14 +226,14 @@
     if (loaded !== total) throw Error('Неполная пагинация: ' + loaded + '/' + total);
   }
   async function getAll(path, options = {}) {
-    const publicApi = endpoint(path).startsWith('/api/');
+    const target = endpoint(path);
+    if (/^\/api(?:\/|$)/.test(target)) throw Error('Public API не поддерживает массовое чтение');
     const result = [];
     for await (const page of pages((number, size) => {
       const url = new URL(path, location.origin);
-      if (!publicApi && /^\/content-manager\/collection-types\/[^/]+$/.test(url.pathname) && !url.searchParams.has('status')) url.searchParams.set('status', 'draft');
-      url.searchParams.set(publicApi ? 'pagination[page]' : 'page', number);
-      url.searchParams.set(publicApi ? 'pagination[pageSize]' : 'pageSize', size);
-      if (publicApi) url.searchParams.set('pagination[withCount]', 'true');
+      if (/^\/content-manager\/collection-types\/[^/]+$/.test(url.pathname) && !url.searchParams.has('status')) url.searchParams.set('status', 'draft');
+      url.searchParams.set('page', number);
+      url.searchParams.set('pageSize', size);
       return json(url.href, {}, options);
     }, {parallel: true, pageSize: pagination.collectionPageSize, ...options, key: options.key ?? (row => row.documentId ?? row.id)})) {
       result.push(...page.rows); options.onPage?.(result.length, page.total);
