@@ -9,7 +9,7 @@
 | Скрипт | Функция и архитектура |
 |---|---|
 | [`core/extension.js`](./extension/core/extension.js) | Самостоятельный Tampermonkey loader: запуск из постоянного кеша без проверки GitHub; `forceUpdate()` скачивает проверенный main snapshot (Git Blob SHA) и обновляет кеш. Привилегированный транспорт GitHub/Bitrix, локальный опциональный PAT. |
-| [`core/api.js`](./extension/core/api.js) | Общий Strapi API: Admin JWT, HTTP/JSON, FIFO (2 чтения / 1 запись), без адаптивности и RPS cap; GET retry/backoff, общая пагинация (коллекции 500, связи 100, максимум 1000) и статистика. |
+| [`core/api.js`](./extension/core/api.js) | Общий Strapi API: Admin JWT, HTTP/JSON, FIFO (2 чтения / 1 запись), без адаптивности и RPS cap; GET retry/backoff, таймауты 30/60 сек., getAll коллекций Draft по умолчанию, пагинация 500/100 (максимум 1000), статистика HTTP и страниц; Public API только GET конкретного бренда. |
 | [`core/bitrix.js`](./extension/core/bitrix.js) | Чтение карточки товара и оригинальных изображений Bitrix через ограниченный GM-транспорт loader; существующая сессия менеджера. |
 | [`features/common/publisher.js`](./extension/features/common/publisher.js) | Публикация текущей записи по Alt+Enter через штатную кнопку Strapi. |
 | [`features/product/barcodeExtractor.js`](./extension/features/product/barcodeExtractor.js) | Alt+B на карточке Product: читает barcode первого связанного Attribute текущей локали, копирует в буфер и показывает уведомление. |
