@@ -102,7 +102,7 @@ bitrix_id, xml_id, code_1c
 - LIVE baseline Attribute Config после populate-first: RU/KK по 39129, 785 GET (392+392+1 schema), detailFallbacks=0, relationFallbacks=0, retries=0, elapsedMs≈436010, 179,5 записей/с суммарно. Исторический замер, не текущее состояние каталога. Config уже пакетный; новый snapshot применяется на Sync, который требует отдельного live пилота. Измерение: window.attributeConfigReport.requests, ruTotal, kkTotal, detailFallbacks, relationFallbacks, performance.retries/elapsedMs; stats общего API накопительные. В итоговых UI полезно показывать физические GET/PUT/POST и elapsed по текущей операции (предложение, не внедрено).
 - CANONICAL — условный Populate-first для `sync/products.js`, `sync/categories.js` (включая Category Config), `locale/product.js`, `locale/attribute.js`: сначала обычный Admin detail для независимых count; пустые связи без GET, одна ожидаемая страница Relations — native, более одной — общий detail с `&populate[<field>]=true`. Оценка страниц — сумма ceil(count/100). Сверять root numeric id/updatedAt, count, target schema, documentId, numeric ID, locale, publishedAt/status, уникальность и cardinality; при неполных данных — native Relations. Не считать HTTP failure автоматически обработанным fallback: текущий код может остановить workflow. Attribute RU Draft product в Locale сохраняет native из-за известного count=2/total=1. Снимки до/после write и recovery не объединять. Attribute Sync имеет отдельный ранее согласованный Populate-first контракт.
 - LIVE диагностика Product detail Populate vs native Relations: 76/76 совпадений по 19 полям и четырём RU/KK Draft/Published версиям, 85 GET, около 4 сек, без ошибок и отсутствующей metadata. Заполнены только attributes, brand, categories (по одной связи); остальные пустые, поэтому полнота больших и остальных непустых relations не доказана. Category диагностика включала 1286 product links и четыре версии, совпадения подтверждены; это диагностическое чтение, не запуск обновлённого workflow. Для старого кеша `api.pagination` undefined — выполнить `await window.__tm.forceUpdate()` и проверить `window.__tm.api.pagination`; DevTools `copy` может отсутствовать, сохранять отчёт независимо от clipboard.
-- CANONICAL — зависимости: Attribute Locale `expectedPublishedLinks` использует Map promise по target UID/documentId только внутри этапа; Brand Sync `captureTargets` использует уже прочитанные KK Draft/Published из `targets`, RU читает отдельно. Последующие проверки свежие. Brand nested Draft Relations и Published Public API сохраняют отдельные контракты и порядок; не применять общий Populate без диагностики. Catalog groupForward/groupMirror уже дедуплицируют detail категорий при разрешении конфигурации; Check Newbies и Translate Check используют целевой list populate с fallback. Translate Check создаёт до 500 задач parse на страницу, физические GET ограничивает Core; ограничение очереди fallback ещё не внедрено.
+- CANONICAL — зависимости: Attribute Locale `expectedPublishedLinks` использует Map promise по target UID/documentId только внутри этапа; Brand Sync `captureTargets` использует уже прочитанные KK Draft/Published из `targets`, RU читает отдельно. Последующие проверки свежие. Brand nested Draft Relations и Published Public API сохраняют отдельные контракты и порядок; не применять общий Populate без диагностики. Catalog groupForward использует пакетный count/Populate Config (см. отдельный CANONICAL раздел); groupMirror дедуплицирует detail категорий при разрешении конфигурации; Check Newbies и Translate Check используют целевой list populate с fallback. Translate Check создаёт до 500 задач parse на страницу, физические GET ограничивает Core; ограничение очереди fallback ещё не внедрено.
 - Проверка оптимизации: изменения в main и повторное чтение файлов подтверждают доставку исходников, не runtime. Перед массовым запуском выполнить синтаксическую и mock-регрессию всех затронутых модулей (пустые/одна/несколько страниц, count mismatch, duplicate, locale/status, stop, fallback, no-op, Save/Publish/Verify/recovery), проверить порядок relations и HTTP failure. Затем forceUpdate, согласованный одиночный live-пилот каждого изменённого workflow, отдельно Config и Sync, сравнить одинаковый scope: физические GET/Write/retries, fallback, объём JSON, elapsed, серверные CPU/RAM/DB и mobile API latency. Не запускать одновременно с рассылками или вне согласованного окна. Исторически при совпадении workflows и рассылки наблюдалась mobile API latency до 10 сек; причинность и доля extension не установлены. Полная регрессия и live-проверка новых изменений не подтверждены; не считать оптимизацию закрытой.
 - Приоритет после Attribute: Product Sync (18 relations), Category/Brand Config и snapshots (индивидуальные GET, компоненты/Dynamic Zone), затем Locale и остальные workflows. Этот прежний порядок не обязателен: текущий scope выбирает пользователь. Проверять каждый контракт до изменения; сохранять проверки target versions, целостности и журналы, не публиковать targets отдельно. Обзор 40 JS-файлов выявил кандидатов, не доказывает отсутствие иных лишних запросов. Отдельный GET допустим при неполном/неоднозначном Populate или известной аномалии; отсутствие поля не считать пустой связью.
 - `tools/extractor/brandActiveProducts.js`: после чтения Product links бренда проверять Product RU Draft пакетами по 50 через Admin list, filters[documentId][$in][i], pageSize=batch.length; строгая сверка состава, locale, Draft, total, unique documentId и boolean active. CSV отсортированных active documentId. Mock 123→3 GET на чтение товаров; live этого extractor ещё не подтверждён. `tools/pusher/brandProductsDeactivate.js` — последовательная обработка товаров, без прежних batches по 4.
@@ -1111,51 +1111,24 @@ Current configured groups не дублировать в context: source of trut
 
 ## CANONICAL — односторонняя синхронизация категорий Products
 
-Назначение: поддерживать одностороннее включение Products из настроенной source Category в соответствующую target Category. Runtime tool: `extension/workflows/catalog/groupForward.js`; рабочая locale только `ru`.
+`extension/workflows/catalog/groupForward.js`, Launcher → Workflows, только RU Draft. Фиксированные бизнес-пары `FORWARD_SYNC_GROUPS` ({name, source, target}, Category documentId); не дублировать список в context и не выводить пары динамически. Каждая пара требует включения source.product в target.product. Сохранять собственные товары Target, не менять Source, только additive Product.categories.connect. Публикация включает существующие Draft/Modified изменения товара.
 
-Группы задаются вручную через `FORWARD_SYNC_GROUPS` по контракту:
+Pipeline: **Конфигурация → Редакция / Публикация → Отчёт**. Confirmation, полный Live re-check и автоматический Verify — SUPERSEDED именно для groupForward. Запуск через Launcher разрешает запись. Повторный запуск проверяет результат через тот же Config; при отсутствии изменений 0 POST. Это проверка Draft-связей, не независимый аудит Published/Public API.
 
-```js
-{
-  name: 'Название группы',
-  source: '<documentId Category-источника>',
-  target: '<documentId Category-получателя>'
-}
-```
+### Конфигурация
+- Валидировать пары, собрать уникальные Category documentId. Один Admin GET /content-manager/collection-types/api::category.category с locale=ru, status=draft, page=1, pageSize=число категорий, filters[documentId][$in][i]. Без явного populate возвращается product.count. Проверить полноту, уникальность, numeric id, locale, draft, count. Ошибка Config останавливает запись.
+- Сортировать категории по count убыванию, first-fit batches с суммой ожидаемых связей ≤1500. Последовательные GET того же collection list с populate[product]=true и фильтром пачки. Проверять физический id, locale, draft, полноту категорий, массив product, count и уникальные непустые product.documentId. Snapshot Map<Category documentId, Set<Product documentId>>.
+- Если count отдельной категории >1500, Native Relations GET /content-manager/relations/api::category.category/<documentId>/product?locale=ru&page=N&pageSize=100 через api.pages, parallel:true, allowMissingPage:true, key documentId; сверить count. Не обрезать связи. 1500 — фиксированный предел ожидаемых связей, не байтов или серверный лимит.
+- Для каждой пары source - target; объединить план по Product documentId и дедуплицировать Target documentId, включая общие Target разных групп. Не перечитывать весь snapshot перед записью.
 
-Текущий бизнес-контракт — строго `1 source → 1 target`:
-- `source` — Category-источник;
-- `target` — Category-получатель;
-- все Products из `source.product` должны присутствовать в `target.product`;
-- Products, которые есть только в `target`, никогда не добавлять обратно в `source`;
-- source relation не менять;
-- только additive `categories.connect`, без `disconnect` и без полной пересборки `Product.categories`;
-- Product публикуется через `actions/publish` независимо от исходного draft/modified/published состояния.
+### Редакция / Публикация
+- Один последовательный POST /content-manager/collection-types/api::product.product/<documentId>/actions/publish?locale=ru через window.__tm.api.fetch. Payload {categories:{connect:[{id,documentId,locale:'ru'}, ...],disconnect:[]}}; id — физический RU Draft Category id из Config. Все недостающие Target товара в одном POST. Без автоматического retry write, без дополнительного Save или GET Verify.
+- HTTP ok учитывается как успешная операция, не независимое подтверждение связи. Ошибку записать и продолжить; Stop проверяется между товарами. Не считать отмену серверной записью. При конкурентных изменениях snapshot может устареть; атомарности чтения/записи нет.
 
-Read/write contract тот же, что у mirror-sync tool:
-```text
-GET /content-manager/collection-types/api::category.category/<categoryDocumentId>?locale=ru
-GET /content-manager/relations/api::category.category/<categoryDocumentId>/product?locale=ru&page=<N>&pageSize=<N>
-POST /content-manager/collection-types/api::product.product/<productDocumentId>/actions/publish?locale=ru
-```
-
-Для write в `categories.connect` передаётся только target Category текущей forward-sync group с numeric `id`, полученным runtime по её `documentId`; `disconnect: []`.
-
-CANONICAL run:
-1. Валидировать `FORWARD_SYNC_GROUPS` и проверить все configured source/target Category; если хотя бы одна не читается, остановиться до любых write.
-2. Общий dry-run по всем группам: прочитать все страницы `source.product` и `target.product`, посчитать `source - target` и количество Products к publish.
-3. Если изменений 0 — закончить без confirm/write.
-4. Одно подтверждение на весь run.
-5. Обрабатывать группы строго последовательно. Перед write каждой группы сделать live re-check source/target и заново посчитать `source - target`.
-6. Для каждого отсутствующего Product выполнить один `actions/publish`, добавляя только target Category.
-7. Write ошибка одного Product не останавливает run; failed фиксировать и продолжать.
-8. После writes группы снова прочитать source/target и verify, что `source - target = 0`. Verify/read error не останавливает следующие группы.
-9. Финальный summary всегда; при failed/read/verify проблемах автоматически скачать CSV `group,productDocumentId,sourceCategory,targetCategory,error,verifyStatus`.
-10. Report сохраняется в `window.productsCategoryForwardSyncReport`.
-
-Публикация последовательная (один Product за раз), без adaptive waves/tuning; `POST actions/publish` автоматически не ретраить. Общий cooldown API сохраняется. Progress, failures и финальная проверка сохраняются.
-
-Current configured forward-sync groups не дублировать в context: source of truth — live `FORWARD_SYNC_GROUPS` в `extension/workflows/catalog/groupForward.js`.
+### Отчёт
+- window.productsCategoryForwardSyncReport: status (no-changes/completed/completed-with-issues/stopped), locale, groups, configChanges/planned (уникальные товары), configRelations (уникальные связи), published/failed/pending, publishedRelations/failedRelations, issueRows, elapsedMs, groupResults. Групповые planned/published/failed/pending — связи в рамках пары, суммы могут повторять общую связь. sourceProducts/targetProducts — снимок до записи. Console table по группам; при ошибках CSV group,productDocumentId,sourceCategory,targetCategory,error,publishStatus. Config error завершает progress с ошибкой, не формирует новый итоговый report.
+- HISTORICAL live-проверка: 27 категорий, 9051 связь, 7 Populate GET + 1 count GET; Native Relations 103 GET для уникальных категорий, все множества совпали. Populate ~26 MiB и 5.2 с, native ~5.2 с; fields[0]=documentId не уменьшил payload, native pageSize=500 отклонён (max100). С учётом прежнего повторного чтения групп расчёт 116→8 GET до записи; CPU/DB не измерены. Первый запуск обновлённого workflow: 2 товара/2 POST без ошибок; повторный — no-changes, Target вырос на 2. Fallback >1500 и multi-Target POST проверены только частично на mock (выбор fallback и payload), не live. Не считать исторические числа текущим состоянием CMS.
+- При следующем workflow использовать этот подход как ориентир, не переносить автоматически без проверки его бизнес-контракта и API. Текущий код и состояние проверять live.
 
 ---
 
