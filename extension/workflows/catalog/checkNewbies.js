@@ -3,7 +3,7 @@
   const UID = 'api::product.product', ATTR = 'api::attribute.attribute';
   const BASE = '/content-manager/collection-types/', LOCALE = 'ru';
   const {collectionPageSize, relationPageSize} = window.__tm.api.pagination;
-  const CONCURRENCY = window.__tm.api.policy.max, PAUSE = 350;
+  const PAUSE = 350;
   const KEY = 'tmCheckNewbiesPendingV1', LOCK = '__tmCheckNewbiesRunning', TAG = '[checkNewbies]';
   const TEXT = ['name1'];
   const MEDIA = ['detail_picture'];
@@ -154,7 +154,7 @@
       missing, exception };
   }
   function counts() {
-    return 'Неполных без исключений: ' + report.incomplete + ' · Полных: ' + report.complete +
+    return 'Среди кандидатов — неполных без исключений: ' + report.incomplete + ' · Полных: ' + report.complete +
       ' · Исключений: ' + report.exceptions + '\nНа true: ' + report.toTrue + ' · На false: ' + report.toFalse;
   }
   function render(phase, done, total, detail = '') {
@@ -170,47 +170,84 @@
     }
   }
   async function scan() {
-    const seen = new Set(), output = [];
-    let pages = 1, prev = 0;
-    for await (const {data, page} of window.__tm.api.pages(page => {
-      guard();
-      const q = { locale: LOCALE, status: 'draft', page, pageSize: collectionPageSize, sort: 'id:ASC' };
-      for (const k of MEDIA) q['populate[' + k + '][fields][0]'] = 'id';
-      for (const k of REL) q['populate[' + k + '][fields][0]'] = 'documentId';
-      q['populate[attributes][fields][1]'] = 'barcode';
-      return request(url(BASE + UID, q));
-    }, {pageSize: collectionPageSize, parallel: true, guard})) {
-      const p = pagination(data, page, collectionPageSize);
-      if (page === 1) { report.total = p.total; pages = p.pageCount; }
-      ensure(p.total === report.total && p.pageCount === pages, 'Изменилось количество Product');
-      const rows = data.results.map(unwrap);
-      for (const row of rows) {
-        ensure(valid(row?.documentId) && row.locale === LOCALE && Number.isSafeInteger(row.id) &&
-          row.id > prev && !seen.has(row.documentId), 'Дубль или неверный порядок Product');
-        seen.add(row.documentId); prev = row.id;
-      }
-      for (let i = 0; i < rows.length; i += CONCURRENCY) {
+    const fields = ['id', 'documentId', 'locale', 'publishedAt', 'name', 'name1', 'newFrom1C'];
+    const conditions = [
+      ['[name1][$null]', 'true'], ['[name1][$eq]', ''],
+      ['[detail_picture][id][$null]', 'true'], ['[brand][id][$null]', 'true'],
+      ['[categories][id][$null]', 'true'], ['[attributes][id][$null]', 'true'],
+      ['[newFrom1C][$eq]', 'true'], ['[newFrom1C][$null]', 'true']
+    ];
+    const whitespace = Array.from('\u0009\u000A\u000B\u000C\u000D\u0020\u00A0\u1680' +
+      '\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007' +
+      '\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF');
+    async function collect(phase, filters, selected) {
+      const rows = new Map();
+      let total = null, pages = null, prev = 0;
+      for (let page = 1; pages === null || page <= pages; page++) {
         guard();
-        const batch = await Promise.allSettled(rows.slice(i, i + CONCURRENCY).map(r => classify(r)));
-        for (const result of batch) {
-          if (result.status === 'rejected') throw result.reason;
-          const r = result.value;
-          if (r.exception) report.exceptions++;
-          else if (r.target) report.incomplete++;
-          else report.complete++;
-          if (r.target) output.push(r.documentId);
-          if (r.current !== r.target) {
-            report.changes.push(r);
-            if (r.target) report.toTrue++; else report.toFalse++;
-          } else report.unchanged++;
-          report.checked++;
+        const q = {locale: LOCALE, status: 'draft', page, pageSize: collectionPageSize, sort: 'id:ASC'};
+        selected.forEach((field, i) => { q['fields[' + i + ']'] = field; });
+        for (const [key, value] of filters) q[key] = value;
+        const {data} = await request(url(BASE + UID, q));
+        const p = pagination(data, page, collectionPageSize);
+        if (total === null) { total = p.total; pages = p.pageCount; }
+        ensure(p.total === total && p.pageCount === pages, 'Изменилась выборка: ' + phase);
+        for (const row of data.results) {
+          ensure(valid(row.documentId) && row.locale === LOCALE && row.publishedAt === null &&
+            Number.isSafeInteger(row.id) && row.id > prev && !rows.has(row.documentId),
+            'Некорректный Product: ' + phase);
+          prev = row.id; rows.set(row.documentId, row);
         }
-        ui.setProgress(report.checked, report.total);
+        render(phase, rows.size, total);
       }
-      render('Аудит Product RU', report.checked, report.total, counts());
+      guard(); ensure(rows.size === total, 'Неполная выборка: ' + phase);
+      return rows;
+    }
+    const candidates = await collect('Аудит: кандидаты', conditions.map(([key, value], i) =>
+      ['filters[$or][' + i + ']' + key, value]), fields);
+    const barcode = await collect('Аудит: barcode 2000',
+      [['filters[attributes][barcode][$startsWith]', '2000']], fields.slice(0, 4));
+    const spaces = await collect('Аудит: пробельные символы', whitespace.map((char, i) =>
+      ['filters[$or][' + i + '][name1][$startsWith]', char]), fields);
+    report.selection = {candidates: candidates.size, barcode: barcode.size, whitespace: spaces.size};
+    for (const [id, row] of spaces) if (!candidates.has(id)) candidates.set(id, row);
+    report.total = candidates.size;
+    const output = [];
+    for (const [id, row] of candidates) {
+      guard();
+      ensure(typeof row.name === 'string' && [true, false, null].includes(row.newFrom1C),
+        'Некорректные поля: ' + id);
+      const missing = [];
+      for (const k of TEXT) if (!text(row[k])) missing.push(k);
+      for (const k of MEDIA) {
+        const v = media(row[k]);
+        ensure(v !== undefined, 'Некорректный Media: ' + id);
+        if (!v) missing.push(k);
+      }
+      const links = {};
+      for (const k of REL) {
+        const r = rel(row[k], k === 'brand');
+        ensure(r.count !== null, 'Некорректная relation: ' + id + '/' + k);
+        links[k] = r;
+        if (!r.count) missing.push(k);
+      }
+      const exception = row.name.toLowerCase().includes('подарок') ? 'gift' :
+        missing.length && links.attributes.count && barcode.has(id) ? 'barcode2000' : '';
+      const target = !!missing.length && !exception;
+      const r = {documentId: id, name: row.name, current: row.newFrom1C, target, missing, exception};
+      if (exception) report.exceptions++;
+      else if (target) report.incomplete++;
+      else report.complete++;
+      if (target) output.push(id);
+      if (r.current !== target) {
+        report.changes.push(r);
+        if (target) report.toTrue++; else report.toFalse++;
+      } else report.unchanged++;
+      report.checked++;
     }
     guard(); ensure(report.checked === report.total, 'Обход не завершён');
     report.output = output.sort(); scanned = true;
+    render('Аудит: классификация', report.checked, report.total, counts());
   }
   function download() {
     ensure(scanned && report.status === 'completed', 'CSV ещё не готов');
