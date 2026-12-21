@@ -5,6 +5,7 @@
   if (tm.api) return;
 
   const policy = Object.freeze({max: 2, writeMax: 1, getAttempts: 2, retryBackoffMs: 5000, rateLimitBackoffMs: 30000});
+  const pagination = Object.freeze({collectionPageSize: 500, relationPageSize: 100, maxPageSize: 1000});
   function sleep(ms, signal) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(abortError()); return; }
@@ -195,8 +196,8 @@
     return {rows, total, pageCount};
   }
   async function* pages(load, options = {}) {
-    const size = options.pageSize ?? 100;
-    if (!Number.isInteger(size) || size < 1 || size > 100) throw Error('Некорректный размер страницы');
+    const size = options.pageSize ?? pagination.relationPageSize;
+    if (!Number.isInteger(size) || size < 1 || size > pagination.maxPageSize) throw Error('Некорректный размер страницы');
     let total, count, loaded = 0;
     const seen = new Set();
     for (let page = 1; page <= Math.max(1, count ?? 1);) {
@@ -243,5 +244,5 @@
   tm.api = Object.freeze({getToken, fetch: request, request: json, get: (path, options) => json(path, {}, options),
     put: (path, body, options) => write('PUT', path, body, options),
     post: (path, body, options) => write('POST', path, body, options),
-    getAll, pages, pageInfo, stats, policy});
+    getAll, pages, pageInfo, stats, policy, pagination});
 })();
