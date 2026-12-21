@@ -356,7 +356,8 @@
         return [field, count];
       }));
       const populate = [...counts].filter(([, count]) => count > 0).map(([field]) => field);
-      const expanded = populate.length ? await detail(uid, id, locale, status, false, populate) : row;
+      const pages = [...counts.values()].reduce((sum, count) => sum + Math.ceil((count ?? 1) / relationPageSize), 0);
+      const expanded = pages > 1 ? await detail(uid, id, locale, status, false, populate) : row;
       ensure(expanded && expanded.id === row.id && expanded.updatedAt === row.updatedAt,
         'Версия Category изменилась при чтении');
       const result = {};
@@ -369,7 +370,7 @@
         const value = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;
         const items = value === null ? [] : Array.isArray(value) ? value : [value];
         const target = schemas.get(schemas.get(uid)?.attributes?.[field]?.target);
-        if (target && items.length === count &&
+        if (expanded !== row && target && items.length === count &&
           (!['parent', 'brand'].includes(field) || count <= 1) &&
           items.every(item => typeof item?.documentId === 'string' && item.documentId &&
             Number.isSafeInteger(item.id) && item.id > 0 && item.locale === locale &&
@@ -380,7 +381,7 @@
             .sort((a, b) => a.documentId.localeCompare(b.documentId));
           report.populatedRelations++;
         } else {
-          report.relationFallbacks++;
+          if (expanded !== row) report.relationFallbacks++;
           result[field] = await relations(uid, id, field, locale, count, status);
         }
       }
