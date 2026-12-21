@@ -208,8 +208,8 @@
             if(nested) requireRecord(item.publishedAt===null,'Вложенная Draft связь с Published записью '+uid+'.'+field);
             if(seen.has(item.documentId)) {
               const old=seen.get(item.documentId);
-              if(size===100&&old.id===item.id&&old.page!==p.page) {
-                report.paginationFallbacks.push({uid,id,field,locale,status,from:100,to:97,total});
+              if(size===api.pagination.relationPageSize&&old.id===item.id&&old.page!==p.page) {
+                report.paginationFallbacks.push({uid,id,field,locale,status,from:api.pagination.relationPageSize,to:97,total});
                 return read(97,total);
               }
               throw new Blocked('Дубли связей '+uid+'.'+field+'/'+item.documentId);
@@ -223,7 +223,7 @@
         requireRecord((nested||result.length===count)&&result.length===(total??0),'Неполный список связей '+uid+'/'+id+'/'+field+': '+result.length+'/'+count);
         return nested?result.reverse():result.sort((a,b)=>a.documentId.localeCompare(b.documentId));
       };
-      return read(100);
+      return read(api.pagination.relationPageSize);
     }
     function publicQuery(locale) {
       const p=new URLSearchParams({locale,status:'published'});
@@ -592,7 +592,7 @@
       catch(error) {exportJSON('brand-sync-recovery.json',{journal:JSON.parse(pending),error:error.message,integrity:error.integrity??null});throw error;}
     } else {
       render('Конфигурация · чтение RU Draft',0,0);
-      const rows=await api.getAll('/content-manager/collection-types/'+UID+'?locale=ru&status=draft&sort=id:ASC',{pageSize:100,parallel:false,guard,onPage:(done,total)=>render('Чтение RU Draft',done,total)});
+      const rows=await api.getAll('/content-manager/collection-types/'+UID+'?locale=ru&status=draft&sort=id:ASC',{pageSize:api.pagination.collectionPageSize,parallel:false,guard,onPage:(done,total)=>render('Чтение RU Draft',done,total)});
       ensure(rows.every(x=>validDoc(x.documentId)&&validId(x.id)&&x.locale==='ru'&&x.publishedAt===null),'Неверный список RU Draft');
       const candidates=[];
       for(let i=0;i<rows.length;i++) {
