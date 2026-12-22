@@ -29,6 +29,7 @@
 - Разделять **Strapi data → API response → Flutter/mobile**. Если данные и API корректны, CMS без причины не менять.
 - **API-first: сначала оптимальный контракт данных, затем код.** Исследовать filters/populate/fields/pagination, пакетное чтение, snapshot, объединение writes. Запрещать N+1, повторные GET и no-op writes без доказанной необходимости даже по запросу; предложить альтернативу. Сравнить запросы, объём, время, точность live; снимки для многоэтапной диагностики сохранять до reload. [Strapi v5.13.0](https://github.com/strapi/strapi/tree/v5.13.0) — исходники; Network — фактический контракт. Admin/Public, locale, Draft/Published, DZ отдельно; populate=* — диагностика.
 - Поля и relations сверять с live-схемой или ответами. В extension использовать `window.__tm.api`; проверки payload, relations и Save/Publish/Verify оставлять в вызывающем модуле.
+- Рабочий источник CMS — Draft; Published/Modified — состояния. Отдельное чтение Published только при обоснованной необходимости.
 - Не считать существующий `modified`/draft чужими изменениями и не блокировать Save/Publish без требования.
 - Для `ru/kk` учитывать локализацию поля, relation field и target entity; translation/migration contracts брать из CANONICAL context и live source.
 - Новый product filter: определить source, relation, словарь; затем CANONICAL filter-enrichment. Сохранить existing links, добавить missing; `disconnect` лишь по запросу.
@@ -51,7 +52,7 @@
 
 ## 7. n8n / Make и массовые операции
 - Pipeline строить по фактическим inputs/outputs и проверенным контрактам; не перестраивать рабочее без основания.
-- Массовый read: все страницы, progress/counters, CSV. Массовые запуски Strapi согласовывать с администратором; GET тоже нагружает сервер. Один оператор/вкладка/workflow; без адаптивности. Пачки — по live-замерам; клиентские метрики не доказывают нагрузку CPU/DB.
+- Массовый read: все страницы, progress/counters, CSV. GET тоже нагружает сервер; отдельное согласование запусков не требуется. Один оператор/вкладка/workflow; без адаптивности. Пачки — по live-замерам; клиентские метрики не доказывают нагрузку CPU/DB.
 - Массовый write: план → низкая параллельность; большие объёмы — pauses/checkpoint/resume. Confirm/Verify — по CANONICAL; не дублировать чтение.
 - Синхронизация: source, ключ, защита дублей, создание только missing, передаваемые поля, изменение existing; `disconnect` только по запросу.
 - Массовый результат выводить в CSV/таблицу, не только Console.
