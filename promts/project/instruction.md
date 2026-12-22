@@ -20,14 +20,14 @@
 - **Все тексты в GitHub — на русском:** commits, Issues, PR, reviews и comments.
 - **Исходники без поясняющих комментариев:** без TODO, учебных заметок и закомментированных примеров. Контракты проверять по live/context. Исключения: необходимые директивы (Tampermonkey metadata, shebang, sourceURL) и обязательные юридические notices.
 - Backlog — GitHub Issues; учитывать последние comments пользователя.
-- Конфигурация централизована и читаема; без избыточных защитных конструкций.
+- Конфигурация централизована; без избыточных защит.
 - В scope исправлять сразу; техдолг вне scope → Issue. После общего рефакторинга проверять все затронутые модули (scope, API, mock); не выдавать mock за live.
 - Версия только `extension/core/extension.js` (`@version`, semver). Модули без версий/enabled; реестр `core/manifest.json`. Loader обновлять в Tampermonkey; модули — `forceUpdate()`, не reload.
 - **README и context менять только по прямой команде.** README не открывать без запроса; context читать по scope.
 
 ## 4. Strapi API и данные
 - Разделять **Strapi data → API response → Flutter/mobile**. Если данные и API корректны, CMS без причины не менять.
-- **API-first: сначала оптимальный контракт данных, затем код.** Исследовать filters/populate/fields/pagination, пакетное чтение, snapshot, объединение writes. Запрещать N+1, повторные GET и no-op writes без доказанной необходимости даже по запросу; предложить альтернативу. Сравнить запросы, объём, время, точность live. [Strapi v5.13.0](https://github.com/strapi/strapi/tree/v5.13.0) — исходники; Network — фактический контракт. Admin/Public, locale, Draft/Published, DZ отдельно; populate=* — диагностика.
+- **API-first: сначала оптимальный контракт данных, затем код.** Исследовать filters/populate/fields/pagination, пакетное чтение, snapshot, объединение writes. Запрещать N+1, повторные GET и no-op writes без доказанной необходимости даже по запросу; предложить альтернативу. Сравнить запросы, объём, время, точность live; снимки для многоэтапной диагностики сохранять до reload. [Strapi v5.13.0](https://github.com/strapi/strapi/tree/v5.13.0) — исходники; Network — фактический контракт. Admin/Public, locale, Draft/Published, DZ отдельно; populate=* — диагностика.
 - Поля и relations сверять с live-схемой или ответами. В extension использовать `window.__tm.api`; проверки payload, relations и Save/Publish/Verify оставлять в вызывающем модуле.
 - Не считать существующий `modified`/draft чужими изменениями и не блокировать Save/Publish без требования.
 - Для `ru/kk` учитывать локализацию поля, relation field и target entity; translation/migration contracts брать из CANONICAL context и live source.
