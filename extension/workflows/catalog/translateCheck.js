@@ -91,140 +91,84 @@ async function workflow() {
   function validateRow(row, locale, expectedId) {
     ensure(row && validId(row.documentId) && (!expectedId || row.documentId === expectedId) &&
       row.locale === locale && Number.isSafeInteger(row.id) && row.id > 0 &&
-      (!own(row, 'publishedAt') || row.publishedAt === null),
+      row.publishedAt === null,
       'Неверная версия Product: ' + locale + '/' + (expectedId || row?.documentId));
   }
-  function attributeRelation(raw) {
-    const unwrap = value => value && typeof value === 'object' && own(value, 'data') ? value.data : value;
-    const value = unwrap(raw);
-    if (value === null) return {count: 0, rows: []};
-    if (value && typeof value === 'object' && own(value, 'count')) {
-      ensure(Number.isSafeInteger(value.count) && value.count >= 0, 'Некорректный count attributes');
-      return {count: value.count, rows: value.count ? null : []};
-    }
-    if (value === undefined) return {count: null, rows: null};
-    const rows = (Array.isArray(value) ? value : [value]).map(unwrap);
-    if (!rows.every(row => validId(row?.documentId)) ||
-        new Set(rows.map(row => row.documentId)).size !== rows.length) return {count: null, rows: null};
-    return {count: rows.length, rows};
-  }
-  async function readAttributes(id, expected) {
-    report.relationFallbacks++;
-    let prior = null;
-    async function collect(size, retry) {
-      const rows = [], seen = new Map();
-      let total = null, pages = null;
-      for await (const {data, page} of api.pages(page => {
-        const params = new URLSearchParams({locale: 'ru', status: 'draft', page: String(page), pageSize: String(size)});
-        return get('/content-manager/relations/api::product.product/' + encodeURIComponent(id) + '/attributes?' + params);
-      }, {pageSize: size, guard})) {
-        const p = data?.pagination;
-        ensure(Array.isArray(data?.results) && Number(p?.page) === page &&
-          Number.isSafeInteger(p?.total) && p.total >= 0 && Number.isSafeInteger(p.pageCount) &&
-          p.pageCount >= 0 && data.results.length <= size &&
-          (p.total === 0 ? data.results.length === 0 && p.pageCount <= 1 : p.pageCount >= page && data.results.length > 0),
-          'Некорректная пагинация attributes: ' + id);
-        if (total === null) {
-          total = p.total; pages = p.pageCount;
-          ensure((expected === null || total === expected) && (prior === null || total === prior),
-            'Изменился count attributes: ' + id);
-        }
-        ensure(p.total === total && p.pageCount === pages, 'Изменились attributes: ' + id);
-        for (const row of data.results) {
-          ensure(validId(row?.documentId) && row.locale === 'ru', 'Некорректная relation attributes: ' + id);
-          const old = seen.get(row.documentId);
-          if (old) {
-            if (!retry && old.page !== page && Number.isSafeInteger(row.id) && row.id === old.id) {
-              prior = total;
-              return null;
-            }
-            throw Error('Дубль attributes: ' + id);
-          }
-          seen.set(row.documentId, {page, id: row.id});
-          rows.push(row);
-        }
+  const PAGE_SIZE = 1000;
+  const excluded = new Map();
+  async function collect(locale, fields, filters, phase, consume) {
+    let loaded = 0, lastId = 0, expected = null;
+    render(phase, 0, null, details());
+    for await (const {rows, total} of api.pages((page, size) => {
+      const params = new URLSearchParams({locale, status: 'draft', sort: 'id:ASC', page: String(page), pageSize: String(size), populate: 'false', ...filters});
+      fields.forEach((field, i) => params.set('fields[' + i + ']', field));
+      return get(BASE + '?' + params);
+    }, {pageSize: PAGE_SIZE, parallel: false, guard, key: row => row.documentId})) {
+      expected = total;
+      for (const row of rows) {
+        guard();
+        validateRow(row, locale);
+        ensure(row.publishedAt === null && row.id > lastId, 'Неверная версия или порядок Product: ' + locale);
+        lastId = row.id;
+        consume(row);
+        loaded++;
       }
-      ensure(rows.length === total, 'Неполные attributes: ' + id);
-      return rows;
+      render(phase, loaded, total, details());
     }
-    let rows = await collect(api.pagination.relationPageSize, false);
-    if (rows === null) {
-      report.paginationFallbacks++;
-      console.warn(TAG, 'Повтор пагинации attributes', id, 97);
-      rows = await collect(97, true);
-    }
-    return rows;
+    ensure(expected !== null && loaded === expected, 'Неполное чтение Product: ' + locale);
+    return loaded;
   }
-  async function exclusion(row, source) {
-    ensure(typeof source.name === 'string', 'Не удалось прочитать name: ' + row.documentId + '/ru');
-    if (source.name.toLowerCase().includes('подарок')) return 'gift';
-    const relation = attributeRelation(row.attributes === undefined ? source.attributes : row.attributes);
-    const rows = relation.rows ?? await readAttributes(row.documentId, relation.count);
-    for (const attribute of rows) {
-      guard();
-      ensure(!attribute.locale || attribute.locale === 'ru', 'Неверная локаль Attribute: ' + attribute.documentId);
-      let barcode = attribute.barcode;
-      if (typeof barcode !== 'string') {
-        report.barcodeFallbacks++;
-        const response = await get('/content-manager/collection-types/api::attribute.attribute/' +
-          encodeURIComponent(attribute.documentId) + '?locale=ru&status=draft');
-        const detail = response?.data;
-        ensure(detail?.documentId === attribute.documentId && detail.locale === 'ru' && detail.publishedAt === null,
-          'Не подтверждена версия Attribute: ' + attribute.documentId);
-        barcode = detail.barcode;
-      }
-      ensure(typeof barcode === 'string', 'Не удалось прочитать barcode: ' + attribute.documentId);
-      if (barcode.startsWith('2000')) return 'barcode2000';
-    }
-    return '';
-  }
-  async function parse(row, locale) {
-    let source = row;
-    if (FIELDS.some(field => !own(row, field) || row[field] === undefined) ||
-        (locale === 'ru' && (typeof row.active !== 'boolean' || typeof row.name !== 'string'))) {
-      report.detailFallbacks++;
-      const response = await get(BASE + '/' + encodeURIComponent(row.documentId) + '?locale=' + locale + '&status=draft');
-      source = response?.data;
-      validateRow(source, locale, row.documentId);
-      ensure(source.id === row.id, 'Изменилась версия Product: ' + row.documentId + '/' + locale);
-    }
-    const exception = locale === 'ru' ? await exclusion(row, source) : '';
-    if (exception) return {documentId: row.documentId, exception};
-    const values = {};
-    for (const field of FIELDS) {
-      ensure(own(source, field) && (source[field] === null || typeof source[field] === 'string'),
-        'Не удалось прочитать ' + row.documentId + '/' + locale + '/' + field);
-      values[field] = visibleText(source[field], field === 'detail_text');
-    }
-    if (locale === 'ru') ensure(typeof source.active === 'boolean', 'Не удалось прочитать active: ' + row.documentId + '/ru');
-    return {documentId: row.documentId, values, active: locale === 'ru' ? source.active : undefined};
+  async function readExclusions() {
+    await collect('ru', ['id', 'documentId', 'locale', 'publishedAt', 'name'], {
+      'filters[$or][0][name][$containsi]': 'подарок',
+      'filters[$or][1][attributes][barcode][$startsWith]': '2000'
+    }, 'Конфигурация: исключения', row => {
+      ensure(typeof row.name === 'string', 'Некорректное name: ' + row.documentId);
+      const reason = row.name.toLowerCase().includes('подарок') ? 'gift' : 'barcode2000';
+      excluded.set(row.documentId, reason);
+    });
   }
   async function read(locale) {
     const records = new Map();
-    let lastId = 0;
-    render('Чтение Product ' + locale.toUpperCase(), 0, null, details());
-    for await (const {rows, total} of api.pages((page, size) => {
-      const params = new URLSearchParams({locale, status: 'draft', sort: 'id:ASC', page: String(page), pageSize: String(size)});
+    const fields = ['id', 'documentId', 'locale', 'publishedAt', ...FIELDS, ...(locale === 'ru' ? ['name', 'active'] : [])];
+    const filters = locale === 'ru' ? {
+      'filters[$or][0][name][$notContainsi]': 'подарок',
+      'filters[$or][1][name][$null]': 'true'
+    } : {};
+    const loaded = await collect(locale, fields, filters, 'Конфигурация: Product ' + locale.toUpperCase(), row => {
+      const exception = excluded.get(row.documentId);
       if (locale === 'ru') {
-        params.set('populate[attributes][fields][0]', 'documentId');
-        params.set('populate[attributes][fields][1]', 'barcode');
+        ensure(typeof row.name === 'string', 'Некорректное name: ' + row.documentId);
+        ensure(!row.name.toLowerCase().includes('подарок'), 'Неверный фильтр подарков: ' + row.documentId);
+        if (exception) {
+          ensure(exception === 'barcode2000', 'Несогласованные исключения: ' + row.documentId);
+          records.set(row.documentId, {documentId: row.documentId, exception});
+          return;
+        }
+        ensure(typeof row.active === 'boolean', 'Некорректное active: ' + row.documentId);
       }
-      return get(BASE + '?' + params);
-    }, {pageSize: api.pagination.collectionPageSize, parallel: true, guard, key: row => row.documentId})) {
-      for (const row of rows) {
-        validateRow(row, locale);
-        ensure(row.id > lastId, 'Нарушен порядок Product: ' + locale);
-        lastId = row.id;
+      if (locale === 'kk' && exception) {
+        records.set(row.documentId, {documentId: row.documentId});
+        return;
       }
-      const settled = await Promise.allSettled(rows.map(row => parse(row, locale)));
-      const failure = settled.find(item => item.status === 'rejected');
-      if (failure) throw failure.reason;
-      guard();
-      for (const {value} of settled) records.set(value.documentId, value);
-      report[locale + 'Total'] = total;
-      render('Чтение Product ' + locale.toUpperCase(), records.size, total, details());
+      const values = {};
+      for (const field of FIELDS) {
+        ensure(own(row, field) && (row[field] === null || typeof row[field] === 'string'),
+          'Не удалось прочитать ' + row.documentId + '/' + locale + '/' + field);
+        values[field] = visibleText(row[field], field === 'detail_text');
+      }
+      records.set(row.documentId, {documentId: row.documentId, values, active: locale === 'ru' ? row.active : undefined});
+    });
+    if (locale === 'ru') {
+      for (const [id, exception] of excluded) {
+        if (exception === 'gift') {
+          ensure(!records.has(id), 'Несогласованный подарок: ' + id);
+          records.set(id, {documentId: id, exception});
+        } else ensure(records.has(id), 'Отсутствует исключение: ' + id);
+      }
     }
-    ensure(records.size === report[locale + 'Total'], 'Неполное чтение Product: ' + locale);
+    report[locale + 'Total'] = records.size;
+    report[locale + 'Loaded'] = loaded;
     return records;
   }
   function download() {
@@ -279,6 +223,7 @@ async function workflow() {
     };
     save.onclick = download;
     ui.open();
+    await readExclusions();
     const ru = await read('ru');
     const kk = await read('kk');
     report.kkOnly = [...kk.keys()].filter(id => !ru.has(id)).length;
