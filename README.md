@@ -64,7 +64,7 @@ Launcher (Alt+L → Workflows), реестр — массив `workflows` в `ex
 | [`catalog/groupForward.js`](./extension/workflows/catalog/groupForward.js) | Добавляет недостающие Products из Source в Target по фиксированным парам: пакетный Config (до 1500 связей, native fallback), один POST на товар со всеми Target, отчёт и CSV ошибок. Повторный запуск проверяет синхронизацию; без confirm и повторных GET. |
 | [`catalog/groupMirror.js`](./extension/workflows/catalog/groupMirror.js) | Выравнивает Products внутри фиксированных групп Category: пакетный Config до 1500 связей, один POST на товар со всеми missing Category, отчёт и CSV ошибок; повторный запуск проверяет Draft. |
 | [`catalog/checkNewbies.js`](./extension/workflows/catalog/checkNewbies.js) | Аудит RU Draft по пяти обязательным полям через серверный отбор кандидатов, исключения подарков и barcode `2000*`; один POST на изменение `newFrom1C`, отчёт, CSV `productDocumentId` и CSV ошибок. Без повторных GET и подтверждения. |
-| [`catalog/translateCheck.js`](./extension/workflows/catalog/translateCheck.js) | GET-only аудит переводов Product RU → KK по name1, name2, detail_text; исключения для подарков и barcode 2000*, CSV проблемных товаров. |
+| [`catalog/translateCheck.js`](./extension/workflows/catalog/translateCheck.js) | GET-only аудит переводов Product RU → KK по name1, name2, detail_text; пакетные исключения подарков и barcode 2000*, pageSize=1000, локальная классификация без индивидуальных GET и fallback, CSV проблемных товаров. |
 
 `catalog/checkNewbies.js` — отдельный аудит наполненности карточек для приложения. Одиночный Product Migrator сбрасывает флаг независимо от полноты; повторный аудит после миграции актуализирует маркер.
 
