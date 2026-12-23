@@ -4,7 +4,7 @@
   const ui = window.__tm.design.createToolProgress('sync/attributes.js');
   const UID = 'api::attribute.attribute';
   const base = '/content-manager/collection-types/';
-  const pageSize = 100;
+  const pageSize = api.pagination.maxPageSize;
   const productBatchSize = 100;
   const SYSTEM = new Set([
     'id', 'documentId', 'locale', 'status', 'createdAt', 'updatedAt',
