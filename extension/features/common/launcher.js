@@ -11,8 +11,8 @@
   const optionsList = [{
     root: 'tools',
     title: 'Tools',
-    groups: ['extractor', 'pusher', 'service'],
-    pathPattern: /^(?:extractor|pusher|service)\/[a-z][a-zA-Z0-9-]*\.js$/
+    groups: ['extractor', 'pusher', 'service', 'temporary'],
+    pathPattern: /^(?:extractor|pusher|service|temporary)\/[a-z][a-zA-Z0-9-]*\.js$/
   }, {
     root: 'workflows',
     title: 'Workflows',

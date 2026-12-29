@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         strapi-extensions
-// @version      2.1.0
+// @version      2.2.0
 // @description  Загружает и обновляет рабочие Strapi extensions из единого GitHub manifest
 // @match        https://strapi.monamie.kz/admin
 // @match        https://strapi.monamie.kz/admin/*
@@ -33,7 +33,7 @@
     core: /^[a-z][a-zA-Z0-9-]*\.js$/,
     'ui-ux': /^(?:[a-z][a-zA-Z0-9-]*\/)+[a-z][a-zA-Z0-9-]*\.js$/,
     features: /^(?:[a-z][a-zA-Z0-9-]*\/)*[a-z][a-zA-Z0-9-]*\.js$/,
-    tools: /^(?:extractor|pusher|service)\/[a-z][a-zA-Z0-9-]*\.js$/,
+    tools: /^(?:extractor|pusher|service|temporary)\/[a-z][a-zA-Z0-9-]*\.js$/,
     workflows: /^(?:locale|catalog|migrator|sync(?:\/(?:config|syncer))?)\/[a-z][a-zA-Z0-9-]*\.js$/
   };
   const VERSION_RE = /^\d+\.\d+\.\d+$/;

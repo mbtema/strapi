@@ -34,7 +34,8 @@
     "service/layout.js",
     "service/network.js",
     "service/schema.js",
-    "service/styles.js"
+    "service/styles.js",
+    "temporary/brandProducts.js"
   ],
   "workflows": [
     "sync/products.js",
