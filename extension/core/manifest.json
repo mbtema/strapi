@@ -48,6 +48,7 @@
     "catalog/groupMirror.js",
     "catalog/checkNewbies.js",
     "catalog/translateCheck.js",
-    "publisher/product.js"
+    "publisher/product.js",
+    "publisher/categories.js"
   ]
 }
