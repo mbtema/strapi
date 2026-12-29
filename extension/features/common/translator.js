@@ -36,7 +36,7 @@
     const OPENAI_TIMEOUT = 120000;
     const CACHE_BREAKPOINT = { mode: 'explicit' };
     const PROMPT_URL = 'https://raw.githubusercontent.com/mbtema/strapi/';
-    const PROMPT_PATH = '/promts/translator/full.md';
+    const PROMPT_PATH = '/translator/full.md';
     const PROMPT_TIMEOUT = 30000;
     const STORAGE = 'tm-translator-openai-key';
     const RATE_STORAGE = 'tm-translator-rate-limit:' + OPENAI_CONFIG.model;
