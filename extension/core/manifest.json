@@ -47,6 +47,7 @@
     "catalog/groupForward.js",
     "catalog/groupMirror.js",
     "catalog/checkNewbies.js",
-    "catalog/translateCheck.js"
+    "catalog/translateCheck.js",
+    "publisher/product.js"
   ]
 }
