@@ -23,7 +23,8 @@
     "common/imageViewer.js",
     "common/translator.js",
     "product/productMigrator.js",
-    "product/fieldClear.js"
+    "product/fieldClear.js",
+    "banner/products.js"
   ],
   "tools": [
     "extractor/brandActiveProducts.js",
